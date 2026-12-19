@@ -195,6 +195,7 @@ impl GLContext {
         CURRENT_GL_CONTEXT.load(std::sync::atomic::Ordering::Relaxed) == self.1
     }
     fn mark_current(&self) {
+        #[cfg(all(target_arch = "arm", feature = "cpu-native"))]
         crate::n72_direct::set_ready(false);
         CURRENT_GL_CONTEXT.store(self.1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -202,6 +203,7 @@ impl GLContext {
 
 impl Drop for GLContext {
     fn drop(&mut self) {
+        #[cfg(all(target_arch = "arm", feature = "cpu-native"))]
         crate::n72_direct::set_ready(false);
         // Deleting the current context leaves none current.
         let _ = CURRENT_GL_CONTEXT.compare_exchange(
@@ -265,7 +267,7 @@ pub struct Window {
     accelerometer: Option<sdl2::sensor::Sensor>,
     /// n72 fork: the iPod's own accelerometer through evdev, when SDL has no
     /// sensor (it has no Linux sensor backend).
-    #[cfg(feature = "cpu-native")]
+    #[cfg(all(feature = "cpu-native", target_os = "linux"))]
     n72_accelerometer: Option<crate::n72_accel::Accelerometer>,
     virtual_cursor_last: Option<(f32, f32, bool, bool)>,
     virtual_cursor_last_unsticky: Option<(f32, f32, Instant)>,
@@ -445,7 +447,7 @@ impl Window {
             },
             stick_active: false,
             _sensor_ctx: sensor_ctx,
-            #[cfg(feature = "cpu-native")]
+            #[cfg(all(feature = "cpu-native", target_os = "linux"))]
             n72_accelerometer: if accelerometer.is_none() {
                 crate::n72_accel::Accelerometer::open()
             } else {
@@ -1005,7 +1007,7 @@ impl Window {
     /// See also [crate::frameworks::uikit::ui_accelerometer].
     /// Whether a real accelerometer is available (SDL's, or the n72 one).
     fn has_accelerometer(&self) -> bool {
-        #[cfg(feature = "cpu-native")]
+        #[cfg(all(feature = "cpu-native", target_os = "linux"))]
         if self.n72_accelerometer.is_some() {
             return true;
         }
@@ -1013,7 +1015,7 @@ impl Window {
     }
 
     pub fn get_acceleration(&self, options: &Options) -> (f32, f32, f32) {
-        #[cfg(feature = "cpu-native")]
+        #[cfg(all(feature = "cpu-native", target_os = "linux"))]
         if self.controllers.is_empty() || !options.analog_stick_tilt_controls {
             if let Some(ref accelerometer) = self.n72_accelerometer {
                 return accelerometer.get();

@@ -45,8 +45,9 @@ mod licenses;
 mod mach_o;
 mod matrix;
 mod mem;
-#[cfg(feature = "cpu-native")]
+#[cfg(all(feature = "cpu-native", target_os = "linux"))]
 mod n72_accel;
+#[cfg(all(target_arch = "arm", feature = "cpu-native"))]
 mod n72_direct;
 mod objc;
 mod options;
