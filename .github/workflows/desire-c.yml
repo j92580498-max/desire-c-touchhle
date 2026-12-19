@@ -2,6 +2,7 @@ name: Desire C
 on:
   push:
     branches: [desire-c]
+    paths-ignore: [.github/workflows/desire-gles.yml, "**.md", OPTIONS_HELP.txt]
   workflow_dispatch:
 permissions:
   contents: read
