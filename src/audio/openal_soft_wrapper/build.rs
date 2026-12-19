@@ -133,7 +133,9 @@ fn main() {
             }
             // (the vendored release asks for a CMake older than current ones accept)
             build.define("CMAKE_POLICY_VERSION_MINIMUM", "3.5");
-            build.define("ALSOFT_REQUIRE_ALSA", "ON");
+            if env::var_os("N72_SYSROOT").is_some() {
+                build.define("ALSOFT_REQUIRE_ALSA", "ON");
+            }
             build.define("ALSOFT_DLOPEN", "ON");
             for backend in ["OSS", "PIPEWIRE", "SOLARIS", "SNDIO", "PORTAUDIO", "PULSEAUDIO", "JACK", "SDL2", "WAVE"] {
                 build.define(&format!("ALSOFT_BACKEND_{backend}"), "OFF");

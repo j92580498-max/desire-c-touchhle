@@ -812,6 +812,7 @@ impl Dyld {
 
             cpu.invalidate_cache_range(stub_function_ptr.to_bits(), 4);
             // n72 fork: hot pure functions are called without the gate.
+            #[cfg(all(target_arch = "arm", feature = "cpu-native"))]
             crate::n72_direct::link(mem, symbol, stub_function_ptr.to_bits());
 
             log_dbg!(
