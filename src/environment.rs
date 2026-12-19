@@ -416,7 +416,7 @@ impl Environment {
             )))
         };
 
-        let mut mem = mem::Mem::new();
+        let mut mem = mem::Mem::try_new()?;
 
         let is_spore = bundle.bundle_identifier().starts_with("com.ea.spore");
         let is_critter_crunch = bundle
@@ -775,7 +775,7 @@ impl Environment {
             &options,
         )));
 
-        let mut mem = mem::Mem::new();
+        let mut mem = mem::Mem::try_new()?;
 
         let bins = Vec::new();
 

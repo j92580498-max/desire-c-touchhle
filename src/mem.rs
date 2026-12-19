@@ -312,11 +312,15 @@ impl Mem {
 
     /// Create a fresh instance of guest memory.
     pub fn new() -> Mem {
+        Self::try_new().expect("guest memory allocation")
+    }
+
+    pub fn try_new() -> Result<Mem, String> {
         #[cfg(feature = "cpu-dynarmic")]
         let bytes = {
             let size = std::mem::size_of::<Bytes>();
 
-            let ptr = unsafe { crate::mem::host::allocate_memory(size).unwrap() };
+            let ptr = unsafe { crate::mem::host::allocate_memory(size).map_err(|e| e.to_string())? };
 
             assert_eq!(
                 ptr as usize & PAGE_SIZE_ALIGN_MASK as usize,
@@ -328,7 +332,7 @@ impl Mem {
         };
 
         #[cfg(feature = "cpu-native")]
-        let arena_base = unsafe { crate::mem::host::reserve_guest_arena() };
+        let arena_base = unsafe { crate::mem::host::reserve_guest_arena() }?;
 
         let vm_allocator = VMAllocator::new(0, Self::MAIN_THREAD_STACK_LOW_END);
 
@@ -351,7 +355,12 @@ impl Mem {
         if arena_base > 0 {
             mem.vm_allocator.allocate(Some(0), arena_base).unwrap();
         }
-        mem
+        Ok(mem)
+    }
+
+    #[cfg(feature = "cpu-native")]
+    pub(crate) fn native_base(&self) -> VAddr {
+        self.arena_base
     }
 
     #[cfg(feature = "cpu-native")]
