@@ -128,6 +128,32 @@ pub fn run_selftest() -> i32 {
     );
     t.check(cpu.regs()[15] == done + 4, "PC after an SVC is site + 4");
 
+    // Exercise the same direct-call stub that GLES uses. Clearing READY
+    // must route the next call through the original SVC gate.
+    #[cfg(target_arch = "arm")]
+    {
+        extern "aapcs" fn triple(x: u32) -> u32 {
+            x * 3
+        }
+        let ready = base + 0x800;
+        assert!(super::native::write_direct(
+            &mut mem, site, triple as *const () as u32, ready
+        ));
+        for (flag, expected, count) in [(1, 116, 0), (0, 151, 1)] {
+            put(&mut mem, ready, &[flag]);
+            cpu.regs_mut()[13] = stack_top;
+            cpu.regs_mut()[14] = done;
+            cpu.branch(crate::abi::GuestFunction::from_addr_with_thumb_bit(arm_fn));
+            let (state, calls) = run(&mut cpu, &mut mem, 10);
+            t.check(
+                matches!(state, CpuState::Svc(SVC_DONE))
+                    && calls == count && cpu.regs()[0] == expected,
+                &format!("direct import ready={flag}, r0={}, gate calls={calls}", cpu.regs()[0]),
+            );
+        }
+        write_svc(&mut mem, site, SVC_CALL);
+    }
+
     // Thumb guest: r0 = 3; blx site; r0 += 2; pop {pc} -> 32.
     let blx_off = site.wrapping_sub((thumb_fn + 4 + 4) & !3) as i32;
     put16(
