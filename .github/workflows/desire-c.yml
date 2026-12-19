@@ -1,0 +1,44 @@
+name: Desire C
+on:
+  push:
+    branches: [desire-c]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/25.2.9519653
+          key: ndk-r25c-linux
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - name: Package ARMv7 APK
+        shell: bash
+        run: |
+          exec > >(tee apk.log) 2>&1
+          rustup target add armv7-linux-androideabi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;25.2.9519653' 'platforms;android-31'
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/25.2.9519653"
+          export ANDROID_NDK="$ANDROID_NDK_HOME"
+          command -v cargo-ndk || cargo install cargo-ndk --locked
+          gradle -p android -PdesireC :app:assembleRelease
+          cp android/app/build/outputs/apk/release/*.apk desire.apk
+          unzip -l desire.apk | grep 'lib/armeabi-v7a/libtouchHLE.so'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desire-apk
+          path: |
+            desire.apk
+            apk.log
