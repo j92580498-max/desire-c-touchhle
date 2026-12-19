@@ -37,6 +37,8 @@ fun join(prefix: String, separator: String, branding: String): String {
     return if (branding.isEmpty()) prefix else prefix + separator + branding
 }
 
+val desireC = providers.gradleProperty("desireC").isPresent
+
 android {
     ndkVersion = "25.2.9519653"
     compileSdk = 31
@@ -68,7 +70,7 @@ android {
                 // with touchHLE, so we disable it to reduce build time and
                 // avoid shipping stuff we haven't meaningfully tested.
                 // Make sure this matches the cargoNdk targets below.
-                abiFilters("arm64-v8a")
+                abiFilters(if (desireC) "armeabi-v7a" else "arm64-v8a")
             }
         }
     }
@@ -132,7 +134,7 @@ android {
 
 cargoNdk {
     // Make sure this matches the android abiFilters above.
-    targets = arrayListOf("arm64")
+    targets = arrayListOf(if (desireC) "arm" else "arm64")
     module = ".."
     librariesNames = arrayListOf("libtouchHLE.so", "libSDL2.so", "libc++_shared.so")
     extraCargoEnv = mapOf(
@@ -170,7 +172,7 @@ cargoNdk {
         "--lib",
         "--no-default-features",
         "--features",
-        "touchHLE_openal_soft_wrapper/static,sdl2/bundled"
+        "openal-static,sdl2/bundled," + (if (desireC) "cpu-native" else "cpu-dynarmic")
     )
 }
 

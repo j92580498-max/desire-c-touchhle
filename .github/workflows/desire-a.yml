@@ -1,0 +1,60 @@
+name: Desire A
+on:
+  push:
+    branches: [desire-a]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux, armhf, android]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.platform }}
+      - uses: actions/cache@v4
+        if: matrix.platform == 'android'
+        with:
+          path: /usr/local/lib/android/sdk/ndk/25.2.9519653
+          key: ndk-r25c-linux
+      - name: Build
+        shell: bash
+        run: |
+          exec > >(tee build.log) 2>&1
+          case ${{ matrix.platform }} in
+            linux)
+              sudo apt-get update -qq
+              sudo apt-get install -y libboost-dev libgl-dev
+              cargo check
+              cargo build
+              cargo test -- --skip test_app
+              ;;
+            armhf)
+              sudo apt-get update -qq
+              sudo apt-get install -y g++-arm-linux-gnueabihf
+              rustup target add armv7-unknown-linux-gnueabihf
+              export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
+              cargo build --target armv7-unknown-linux-gnueabihf --no-default-features --features cpu-native,static
+              ;;
+            android)
+              rustup target add armv7-linux-androideabi
+              sdkmanager 'ndk;25.2.9519653'
+              export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/25.2.9519653"
+              export ANDROID_NDK="$ANDROID_NDK_HOME"
+              cargo install cargo-ndk --locked
+              cargo ndk -t armeabi-v7a -p 21 build --lib --no-default-features --features cpu-native,openal-static,sdl2/bundled
+              ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-${{ matrix.platform }}
+          path: build.log
