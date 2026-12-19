@@ -101,11 +101,18 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y libpulse0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libglu1-mesa libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
           image='system-images;android-22;default;armeabi-v7a'
-          "$sdk/sdkmanager" "$image" emulator
+          "$sdk/sdkmanager" "$image"
+          # Current QEMU2 launchers reject 32-bit ARM. Google SDK tools
+          # 25.2.5 still ship the classic Goldfish emulator64-arm.
+          curl -fLsS --retry 3 https://dl.google.com/android/repository/tools_r25.2.5-linux.zip -o classic.zip
+          unzip -q classic.zip 'tools/emulator64-arm' 'tools/lib64/*' 'tools/lib/*' 'tools/emulator64-crash-service'
+          export LD_LIBRARY_PATH="$PWD/tools/lib64:$PWD/tools/lib64/gles_mesa"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
-          ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-armel" || true
-          "$ANDROID_HOME/emulator/emulator" -avd desire -accel off -gpu swiftshader_indirect -no-audio -no-window -no-snapshot >boot.log 2>&1 &
+          ldd tools/emulator64-arm
+          tools/emulator64-arm -avd desire -gpu off -no-audio -no-window -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
           pid=$!
+          unset LD_LIBRARY_PATH
           until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
             if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 1200 )); then
               tail -80 boot.log
