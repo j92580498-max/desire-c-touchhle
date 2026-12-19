@@ -330,8 +330,10 @@ impl Window {
             // Disable blocking of event loop when app is paused.
             sdl2::hint::set("SDL_ANDROID_BLOCK_ON_PAUSE", "0");
         }
-        if Self::fixed_portrait_panel() {
-            // OpenGL ES 1.1 is what the MBX (n72-gles) provides.
+        if Self::fixed_portrait_panel() || matches!(
+            options.gles1_implementation, Some(crate::gles::GLESImplementation::GLES1Native)
+        ) {
+            // Choose the ES client API before EGL chooses a window config.
             let attr = video_ctx.gl_attr();
             attr.set_context_version(1, 1);
             attr.set_context_profile(sdl2::video::GLProfile::GLES);
