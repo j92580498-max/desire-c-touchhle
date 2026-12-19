@@ -93,6 +93,12 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.artifact_run || github.run_id }}
           name: guest
+      - uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/system-images/android-22/default/armeabi-v7a
+            classic.zip
+          key: classic-arm-api22-v1
       - name: Boot 32-bit ARM Android and verify guest readback
         shell: bash
         run: |
@@ -101,12 +107,12 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y libpulse0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libglu1-mesa libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
           image='system-images;android-22;default;armeabi-v7a'
-          "$sdk/sdkmanager" "$image"
+          "$sdk/sdkmanager" "$image" emulator
           # Current QEMU2 launchers reject 32-bit ARM. Google SDK tools
           # 25.2.5 still ship the classic Goldfish emulator64-arm.
-          curl -fLsS --retry 3 https://dl.google.com/android/repository/tools_r25.2.5-linux.zip -o classic.zip
+          test -s classic.zip || curl -fLsS --retry 3 https://dl.google.com/android/repository/tools_r25.2.5-linux.zip -o classic.zip
           unzip -q classic.zip 'tools/emulator64-arm' 'tools/lib64/*' 'tools/lib/*' 'tools/emulator64-crash-service'
-          export LD_LIBRARY_PATH="$PWD/tools/lib64:$PWD/tools/lib64/gles_mesa"
+          export LD_LIBRARY_PATH="$PWD/tools/lib64/qt/lib:$PWD/tools/lib64:$PWD/tools/lib64/gles_mesa"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
           ldd tools/emulator64-arm
