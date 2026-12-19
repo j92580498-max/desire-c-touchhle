@@ -17,6 +17,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
+          cache-on-failure: true
       - uses: actions/cache@v4
         with:
           path: /usr/local/lib/android/sdk/ndk/23.2.8568313
@@ -34,11 +35,13 @@ jobs:
         shell: bash
         run: |
           exec > >(tee apk.log) 2>&1
+          rustup toolchain install 1.93.0 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.93.0
           rustup target add armv7-linux-androideabi
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;23.2.8568313' 'platforms;android-31'
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/23.2.8568313"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME" ANDROID_NDK="$ANDROID_NDK_HOME"
-          command -v cargo-ndk || cargo install cargo-ndk --locked
+          command -v cargo-ndk || cargo +stable install cargo-ndk --locked
           gradle -p android -PdesireC :app:assembleRelease
           cp android/app/build/outputs/apk/release/*.apk desire.apk
           unzip -l desire.apk | grep 'lib/armeabi-v7a/libtouchHLE.so'
