@@ -1,0 +1,45 @@
+# HTC Desire C experiment
+
+The ARMv7 APK targets Android 5.0 (API 21) or newer. Android 4.x cannot install it. Check the phone before downloading. A compatible OS would also need a working Adreno driver.
+
+```
+adb shell getprop ro.build.version.sdk
+adb shell getprop ro.product.cpu.abi
+adb shell cat /proc/cpuinfo
+```
+
+## Install and check
+
+1. On a compatible test device, download the **desire-apk** artifact from a successful APK job in [Desire C](https://github.com/j92580498-max/desire-c-touchhle/actions/workflows/desire-c.yml). Extract it and run `adb install -r desire.apk`. Each CI build uses a debug signature. A signature mismatch can prevent replacement. Back up saves before uninstalling anything.
+2. Open touchHLE once. Find the package using `adb shell pm list packages | grep touchhle`. Set `pkg` below to the actual package name.
+3. Use only trusted, unencrypted ARMv6 apps. Native code runs with the Android app's own permissions. There is no guest security boundary. Start with a self-built GLES1 demo.
+
+```
+pkg=org.touchhle.android.unofficial
+dir=/sdcard/Android/data/$pkg/files
+adb push MyDemo.app "$dir/touchHLE_apps/"
+adb pull "$dir/touchHLE_options.txt" .
+```
+
+Add a line like `org.example.MyDemo: --layer-stats` to the downloaded options file, with the real bundle identifier. Preserve other settings.
+
+```
+adb push touchHLE_options.txt "$dir/"
+adb logcat -c
+adb shell am force-stop "$pkg"
+adb shell am start -n "$pkg/org.touchhle.android.MainActivity"
+adb logcat | grep -E 'ARM VFP|Loading arm|Driver info|layer-stats|Panic|guest memory'
+```
+
+Select the demo in the picker. Record the OS, CPU features, chosen slice, GLES version and renderer. Check portrait and landscape touch coordinates, correct colors and alpha on PVRTC textures, audio breakup, and suspend/resume. Record several 60-frame windows after warmup and compare with `--skip-present`. Capture `adb shell dumpsys meminfo "$pkg"` before and after repeated level loads. Repeat with counters off for actual playability.
+
+The counters measure GLES imports per requested presentation, mean milliseconds between presentation requests and the fraction of wall time outside guest execution. This includes host work, driver blocking and pacing sleeps. It is not CPU utilization. Instrumentation routes lazy imports through the counted gate and times each guest run. Frame skipping omits every other presentation while retaining the guest's drawing work and pacing.
+
+## Implementation and limits
+
+* Based on [n72-linux/touchHLE bfc4b01](https://github.com/n72-linux/touchHLE/tree/bfc4b01ade58a941c592f95b691bb039daf6fc60) under MPL-2.0. See README.md, dev-docs/building.md, CONTRIBUTING.md and OPTIONS_HELP.txt. Searches covered n72-native, HyperHLE-Reborn branches, Android ARMv7 touchHLE forks, EAGLContext, fixed mappings, EGL ES1 and PVRTC. No drop-in 32-bit Dynarmic backend was found. The existing ARM gates, native GLES and credited PowerVR decompressor were reused.
+* The loader prefers ARMv6 in fat files. The host uses Rust armv7-linux-androideabi, including its VFPv3-D16 baseline. Runtime HWCAP reporting cannot lower the host ABI to ARMv6. The app uses VFP d0–d15 in its gate. The profile pins r23c for non-NEON CMake support and Rust 1.93 for the SDL build script. See [Rust Android support](https://doc.rust-lang.org/rustc/platform-support/android.html) and [NDK OS compatibility](https://github.com/android/ndk/wiki/Compatibility).
+* The native path maps guest addresses below 256 MiB, trying 4, 8 and 64 KiB bases without overwriting host mappings. Some kernels deny low addresses or executable writable pages. Mach-O segments below the available base cannot run. The stock Dynarmic host backends require x86_64 or AArch64. There is no 32-bit automatic fallback.
+* Android uses SDL's EGL context and GLES 1.1 symbols. Desktop GL 2.1 translation is excluded from the native Android profile. No Vulkan, ANGLE or wgpu renderer is selected. GLES2 and GLES3 EAGL contexts remain unsupported. A working GLES1 driver with OES framebuffer support is required. Some presentation paths still copy the guest framebuffer for iOS composition and rotation.
+* PVRTC is uploaded directly when supported. Otherwise one decode per upload gives an RGBA4444 texture on this profile. Expect reduced color and alpha precision. Explicit reuploads are decoded again. OpenAL requests 22.05 kHz and 30 Hz refresh for default contexts and retries driver defaults on failure.
+* Build with Gradle 8.11.1, JDK 17 and `gradle -p android -PdesireC :app:assembleRelease` using the tool versions and SDK setup in .github/workflows/desire-c.yml. Omitting the property preserves arm64. The smoke job installs a self-written ARMv6 app privately using adb run-as. Green clears an offscreen RGB565 framebuffer and checks a pixel. Its success criterion is guest exit code zero. The captured screen is diagnostic and cannot show an offscreen pixel. No emulator timing predicts Adreno 200 performance.

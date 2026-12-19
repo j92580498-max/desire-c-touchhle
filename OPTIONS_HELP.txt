@@ -253,6 +253,18 @@ Other options:
         argc/argv) rather than processed by touchHLE. This option can't be used
         via touchHLE_options.txt or touchHLE_default_options.txt.
 
+    --htc-desire-c
+        Select native GLES 1.1, 1x resolution and 30 fps. The ARMv7 Android
+        build applies this profile automatically. See DESIRE-C.md.
+
+    --layer-stats
+        Every 60 EAGL presents, log GLES imports per frame, frame time and
+        wall time outside guest execution, including driver waits and sleep.
+        Disables direct import shortcuts to count calls.
+
+    --skip-present
+        Skip every other EAGL presentation. Guest drawing still runs.
+
     --print-fps
         Logs the current framerate (FPS) to the console once per second.
 
