@@ -168,6 +168,25 @@ pub fn try_decode_pvrtc(
         width.try_into().unwrap(),
         height.try_into().unwrap(),
     );
+    // Adreno 200 lacks PVRTC. Quantize only on upload, and leave the
+    // texture resident on the GPU instead of keeping a second CPU cache.
+    #[cfg(all(target_os = "android", target_arch = "arm", feature = "cpu-native"))]
+    unsafe {
+        let mut pixels = pixels;
+        let packed = pixels.as_mut_ptr().cast::<u16>();
+        for i in 0..pixels.len() {
+            // Compact in place. Each write ends before the next input word.
+            let [r, g, b, a] = pixels[i].to_ne_bytes();
+            packed.add(i).write(rgba4(r, g, b, a));
+        }
+        let mut alignment = 0;
+        gles.GetIntegerv(gles11::UNPACK_ALIGNMENT, &mut alignment);
+        gles.PixelStorei(gles11::UNPACK_ALIGNMENT, 2);
+        gles.TexImage2D(target, level, gles11::RGBA as _, width, height, border,
+            gles11::RGBA, gles11::UNSIGNED_SHORT_4_4_4_4, packed.cast());
+        gles.PixelStorei(gles11::UNPACK_ALIGNMENT, alignment);
+    }
+    #[cfg(not(all(target_os = "android", target_arch = "arm", feature = "cpu-native")))]
     unsafe {
         gles.TexImage2D(
             target,
@@ -252,4 +271,15 @@ impl PalettedTextureFormat {
             _ => None,
         }
     }
+}
+
+#[cfg(any(test, all(target_os = "android", target_arch = "arm", feature = "cpu-native")))]
+fn rgba4(r: u8, g: u8, b: u8, a: u8) -> u16 {
+    u16::from_be_bytes([(r & 0xf0) | (g >> 4), (b & 0xf0) | (a >> 4)])
+}
+
+#[test]
+fn packs_pvrtc_channels_in_gl_order() {
+    assert_eq!(rgba4(0x12, 0x34, 0x56, 0x78), 0x1357);
+    assert_eq!(rgba4(255, 0, 255, 0), 0xf0f0);
 }

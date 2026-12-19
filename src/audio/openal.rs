@@ -133,7 +133,19 @@ impl OpenALContext {
         device: *mut ALCdevice,
         attrlist: *const ALCint,
     ) -> Result<Self, String> {
-        let context = unsafe { al_sys::alcCreateContext(device, attrlist) };
+        // Reduce mixer work on the single-core phone. Respect explicit
+        // guest attributes and retry with driver defaults if necessary.
+        #[cfg(all(target_os = "android", target_arch = "arm", feature = "cpu-native"))]
+        let compact = [ALC_FREQUENCY, 22050, ALC_REFRESH, 30, 0];
+        #[cfg(all(target_os = "android", target_arch = "arm", feature = "cpu-native"))]
+        let preferred = if attrlist.is_null() { compact.as_ptr() } else { attrlist };
+        #[cfg(not(all(target_os = "android", target_arch = "arm", feature = "cpu-native")))]
+        let preferred = attrlist;
+        let mut context = unsafe { al_sys::alcCreateContext(device, preferred) };
+        if context.is_null() && preferred != attrlist {
+            unsafe { al_sys::alcGetError(device) };
+            context = unsafe { al_sys::alcCreateContext(device, attrlist) };
+        }
         if context.is_null() {
             return Err("Could not open OpenAL context".to_string());
         }
