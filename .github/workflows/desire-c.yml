@@ -4,6 +4,9 @@ on:
     branches: [desire-c]
     paths-ignore: [.github/workflows/desire-gles.yml, "**.md", OPTIONS_HELP.txt]
   workflow_dispatch:
+concurrency:
+  group: desire-apk-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -42,6 +45,7 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/23.2.8568313"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME" ANDROID_NDK="$ANDROID_NDK_HOME"
           command -v cargo-ndk || cargo +stable install cargo-ndk --locked
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
           gradle -p android -PdesireC :app:assembleRelease
           cp android/app/build/outputs/apk/release/*.apk desire.apk
           unzip -l desire.apk | grep 'lib/armeabi-v7a/libtouchHLE.so'
@@ -88,7 +92,7 @@ jobs:
           timeout 1200 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 5; done'
           adb shell getprop ro.product.cpu.abi | grep armeabi-v7a
           adb install desire.apk | grep Success
-          pkg=$(apkanalyzer manifest application-id desire.apk)
+          pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
           adb shell run-as "$pkg" mkdir -p files/Green.app
           for f in Green Info.plist; do
             adb exec-in run-as "$pkg" sh -c "'cat > files/Green.app/$f'" < "Green.app/$f"
