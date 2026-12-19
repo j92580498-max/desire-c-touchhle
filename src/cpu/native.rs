@@ -51,10 +51,10 @@ pub const ARENA_BASE: VAddr = 0x1000;
 pub const ARENA_BASE_FALLBACK: VAddr = 0x2000;
 /// End of the guest arena. The host executable is linked at 0x70000000 and
 /// its shared libraries and mmaps go top-down from below the stack.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", feature = "small-arena")))]
 pub const ARENA_END: VAddr = 0x6000_0000;
 // Leave space for ART, SDL and driver mappings in a 32-bit process.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "small-arena"))]
 pub const ARENA_END: VAddr = 0x1000_0000;
 
 /// Saved guest state. The layout is used by the assembly below: regs at 0,

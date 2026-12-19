@@ -33,6 +33,7 @@ static = ["sdl2/bundled", "sdl2/static-link", "touchHLE_openal_soft_wrapper/stat
 # (n72 fork) runs guest code directly on a 32-bit ARMv6 Linux host.
 cpu-dynarmic = ["dep:touchHLE_dynarmic_wrapper"]
 cpu-native = []
+small-arena = []
 # n72 fork: OpenAL Soft from vendor/ built for the target and linked in,
 # without the rest of "static" (SDL2 stays the system's).
 openal-static = ["touchHLE_openal_soft_wrapper/static"]
