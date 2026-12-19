@@ -1,0 +1,15 @@
+name: Import pinned fork
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/import.yml]
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch https://github.com/n72-linux/touchHLE.git bfc4b01ade58a941c592f95b691bb039daf6fc60
+          git push origin FETCH_HEAD:refs/heads/base
