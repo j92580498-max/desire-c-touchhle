@@ -12,6 +12,12 @@ fn rerun_if_changed(path: &Path) {
 }
 
 pub fn main() {
+    if std::env::var_os("CARGO_FEATURE_CPU_NATIVE").is_some()
+        && std::env::var("TARGET").unwrap() == "armv7-linux-androideabi"
+    {
+        rerun_if_changed(Path::new("src/cpu/bionic.c"));
+        cc::Build::new().file("src/cpu/bionic.c").compile("bionic_cpu");
+    }
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let package_root = Path::new(env!("CARGO_MANIFEST_DIR"));
 

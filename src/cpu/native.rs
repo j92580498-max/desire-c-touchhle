@@ -51,7 +51,11 @@ pub const ARENA_BASE: VAddr = 0x1000;
 pub const ARENA_BASE_FALLBACK: VAddr = 0x2000;
 /// End of the guest arena. The host executable is linked at 0x70000000 and
 /// its shared libraries and mmaps go top-down from below the stack.
+#[cfg(not(target_os = "android"))]
 pub const ARENA_END: VAddr = 0x6000_0000;
+// Leave space for ART, SDL and driver mappings in a 32-bit process.
+#[cfg(target_os = "android")]
+pub const ARENA_END: VAddr = 0x1000_0000;
 
 /// Saved guest state. The layout is used by the assembly below: regs at 0,
 /// cpsr at 64, fpscr at 68, d0-d15 at 72.
@@ -135,15 +139,18 @@ std::arch::global_asm!(
     "vpush {{d8-d15}}",
     "vmrs r2, fpscr",
     "push {{r2, r3}}",
-    "ldr r2, ={host_sp}",
+    "ldr r2, .Ldelta0",
+    ".Ladd0: add r2, pc, r2",
     "str sp, [r2]",
-    "ldr r2, ={guest_ctx}",
+    "ldr r2, .Ldelta1",
+    ".Ladd1: add r2, pc, r2",
     "str r0, [r2]",
     "add r2, r0, #72",
     "vldmia r2, {{d0-d15}}",
     "ldr r2, [r0, #68]",
     "vmsr fpscr, r2",
-    "ldr r2, ={in_guest}",
+    "ldr r2, .Ldelta2",
+    ".Ladd2: add r2, pc, r2",
     "mov r3, #1",
     "str r3, [r2]",
     "ldr r2, [r0, #64]",
@@ -156,7 +163,8 @@ std::arch::global_asm!(
     ".type n72_common_gate, %function",
     "n72_common_gate:",
     "str r0, [sp, #-4]",
-    "ldr r0, ={guest_ctx}",
+    "ldr r0, .Ldelta3",
+    ".Ladd3: add r0, pc, r0",
     "ldr r0, [r0]",
     "add r0, r0, #4",
     "stmia r0, {{r1-r12}}",
@@ -176,17 +184,25 @@ std::arch::global_asm!(
     // Fall through. Also the signal handler's resume point, r0 = exit code.
     ".global n72_exit_to_host",
     "n72_exit_to_host:",
-    "ldr r1, ={in_guest}",
+    "ldr r1, .Ldelta4",
+    ".Ladd4: add r1, pc, r1",
     "mov r2, #0",
     "str r2, [r1]",
-    "ldr r1, ={host_sp}",
+    "ldr r1, .Ldelta5",
+    ".Ladd5: add r1, pc, r1",
     "ldr sp, [r1]",
     "pop {{r2, r3}}",
     "vmsr fpscr, r2",
     "vpop {{d8-d15}}",
     "pop {{r3-r11, pc}}",
     ".size n72_common_gate, . - n72_common_gate",
-    ".ltorg",
+    // PC-relative offsets avoid text relocations in Android shared libraries.
+    ".Ldelta0: .word {host_sp} - (.Ladd0 + 8)",
+    ".Ldelta1: .word {guest_ctx} - (.Ladd1 + 8)",
+    ".Ldelta2: .word {in_guest} - (.Ladd2 + 8)",
+    ".Ldelta3: .word {guest_ctx} - (.Ladd3 + 8)",
+    ".Ldelta4: .word {in_guest} - (.Ladd4 + 8)",
+    ".Ldelta5: .word {host_sp} - (.Ladd5 + 8)",
     ".global n72_asm_end",
     "n72_asm_end:",
     host_sp = sym N72_HOST_SP,
@@ -250,6 +266,13 @@ impl Cpu {
 
     /// `direct_memory_access` is ignored: guest memory is always host memory.
     pub fn new(_direct_memory_access: Option<&mut Mem>) -> Cpu {
+        #[cfg(all(target_arch = "arm", target_os = "android"))]
+        {
+            let caps = unsafe { libc::getauxval(libc::AT_HWCAP) };
+            // Linux ARM HWCAP_VFP. The gate saves d0-d15, never d16-d31.
+            assert!(caps & (1 << 6) != 0, "native CPU requires VFP");
+            log!("ARM VFP present, NEON={}, VFPv3={}", caps & (1 << 12) != 0, caps & (1 << 13) != 0);
+        }
         signals::install();
         Cpu {
             ctx: CpuContext::new(),
@@ -670,6 +693,15 @@ mod signals {
             }
 
             // Periodic timer aimed at this thread (the one running guests).
+            #[cfg(target_os = "android")]
+            {
+                extern "C" {
+                    fn desire_timer(sig: libc::c_int, ns: libc::c_long) -> libc::c_int;
+                }
+                assert_eq!(desire_timer(timer_signal(), SLICE_NS), 0);
+            }
+            #[cfg(not(target_os = "android"))]
+            {
             let mut sev: libc::sigevent = std::mem::zeroed();
             sev.sigev_notify = 4; // SIGEV_THREAD_ID (not exported by libc for musl)
             sev.sigev_signo = timer_signal();
@@ -685,6 +717,7 @@ mod signals {
                 it_value: period,
             };
             assert!(libc::timer_settime(timer, 0, &its, std::ptr::null_mut()) == 0);
+            }
         });
     }
 
@@ -699,7 +732,8 @@ mod signals {
         _info: *mut libc::siginfo_t,
         uc: *mut libc::c_void,
     ) {
-        let uc = &mut *(uc as *mut libc::ucontext_t);
+        let _uc_ptr = uc as *mut libc::ucontext_t;
+        let uc = &mut *_uc_ptr;
         let mc = &mut uc.uc_mcontext;
         let pc = mc.arm_pc as usize;
         let asm = (&n72_asm_start as *const u8 as usize)..(&n72_asm_end as *const u8 as usize);
@@ -809,12 +843,23 @@ mod signals {
                 4
             };
         }
+        #[cfg(target_os = "android")]
+        let space = {
+            extern "C" {
+                fn desire_regspace(uc: *mut libc::ucontext_t) -> *const u32;
+            }
+            desire_regspace(_uc_ptr)
+        };
+        #[cfg(not(target_os = "android"))]
         let space = uc.uc_regspace.as_ptr() as *const u32;
         let mut off = 0usize;
-        while off + 2 < uc.uc_regspace.len() * 2 {
+        while off + 2 <= 128 {
             let magic = *space.add(off);
             let size = *space.add(off + 1) as usize;
-            if magic == VFP_MAGIC {
+            if size < 8 || size % 4 != 0 || size / 4 > 128 - off {
+                break;
+            }
+            if magic == VFP_MAGIC && size >= 67 * 4 {
                 let regs = space.add(off + 2) as *const u64;
                 for i in 0..16 {
                     ctx.vfp[i] = regs.add(i).read_unaligned();

@@ -110,11 +110,14 @@ pub(super) unsafe fn free_memory(
 pub(super) unsafe fn reserve_guest_arena() -> crate::mem::VAddr {
     use crate::cpu::{ARENA_BASE, ARENA_BASE_FALLBACK, ARENA_END};
     use libc::{
-        mmap, MAP_ANONYMOUS, MAP_FAILED, MAP_FIXED_NOREPLACE, MAP_NORESERVE, MAP_PRIVATE,
+        mmap, MAP_ANONYMOUS, MAP_FAILED, MAP_NORESERVE, MAP_PRIVATE,
         PROT_EXEC, PROT_READ, PROT_WRITE,
     };
 
-    for base in [ARENA_BASE, ARENA_BASE_FALLBACK] {
+    // Older Android kernels ignore this Linux flag. Check the returned
+    // address below, since MAP_FIXED would destroy overlapping VMAs.
+    const MAP_FIXED_NOREPLACE: libc::c_int = 0x100000;
+    for base in [ARENA_BASE, ARENA_BASE_FALLBACK, 0x10000] {
         let ptr = unsafe {
             mmap(
                 base as usize as *mut core::ffi::c_void,
