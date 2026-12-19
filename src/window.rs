@@ -279,10 +279,10 @@ pub struct Window {
     pub(super) on_main_stack: bool,
     /// n72 fork: the display is lent to the movie player (see
     /// [Self::n72_lend_display]); nothing is presented meanwhile.
-    #[cfg(feature = "cpu-native")]
+    #[cfg(all(target_os = "linux", feature = "cpu-native"))]
     n72_display_lent: bool,
     /// n72 fork: when the app last presented while the display was lent.
-    #[cfg(feature = "cpu-native")]
+    #[cfg(all(target_os = "linux", feature = "cpu-native"))]
     n72_last_lent_swap: std::cell::Cell<Instant>,
 }
 
@@ -299,7 +299,7 @@ impl Window {
     /// fullscreen with an OpenGL ES 1.1 context, and the app's portrait
     /// framebuffer is shown unrotated (see [Self::rotation_matrix]).
     pub fn fixed_portrait_panel() -> bool {
-        cfg!(feature = "cpu-native")
+        cfg!(all(target_os = "linux", feature = "cpu-native"))
     }
     pub fn scale_hack(&self) -> NonZeroU32 {
         self.scale_hack
@@ -458,9 +458,9 @@ impl Window {
             virtual_cursor_last_unsticky: None,
             virtual_accelerometer_last: None,
             on_main_stack: true,
-            #[cfg(feature = "cpu-native")]
+            #[cfg(all(target_os = "linux", feature = "cpu-native"))]
             n72_display_lent: false,
-            #[cfg(feature = "cpu-native")]
+            #[cfg(all(target_os = "linux", feature = "cpu-native"))]
             n72_last_lent_swap: std::cell::Cell::new(Instant::now()),
         };
 
@@ -1388,7 +1388,7 @@ impl Window {
         // accelerator's parameter buffer holds (the movie hang of
         // 2026-11-24). glFlush renders the frame into the back buffer,
         // which nobody sees, as the swap would have without the flip.
-        #[cfg(feature = "cpu-native")]
+        #[cfg(all(target_os = "linux", feature = "cpu-native"))]
         if self.n72_display_lent {
             static GL_FLUSH: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
             let flush = *GL_FLUSH.get_or_init(|| self.gl_get_proc_address("glFlush") as usize);
@@ -1416,7 +1416,7 @@ impl Window {
     /// exited (its file closed, its plane off). The primary plane keeps the
     /// app's last frame meanwhile, under the video plane, and shows it again
     /// afterwards. Returns whether the change of master worked.
-    #[cfg(feature = "cpu-native")]
+    #[cfg(all(target_os = "linux", feature = "cpu-native"))]
     pub fn n72_lend_display(&mut self, lend: bool) -> bool {
         if lend == self.n72_display_lent {
             return true;

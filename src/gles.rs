@@ -161,7 +161,10 @@ pub fn create_gles1_ctx_no_parent_stack(
 ) -> Box<dyn GLESContext> {
     assert!(window.on_main_stack());
     log!("Creating an OpenGL ES 1.1 context:");
-    let list = if let Some(ref preference) = options.gles1_implementation {
+    // Android native imports and EGL must use the same GLES1 driver.
+    let list = if cfg!(all(target_os = "android", feature = "cpu-native")) {
+        &[GLESImplementation::GLES1Native][..]
+    } else if let Some(ref preference) = options.gles1_implementation {
         std::slice::from_ref(preference)
     } else {
         GLESImplementation::GLES1_IMPLEMENTATIONS

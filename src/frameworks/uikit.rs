@@ -119,7 +119,7 @@ pub fn handle_events(env: &mut Environment) -> Option<Instant> {
     // NSRunLoop will never call this function in headless mode.
     while let Some(event) = env.window_mut().pop_event() {
         // n72 fork: touches while a movie plays are the movie's.
-        #[cfg(feature = "cpu-native")]
+        #[cfg(all(target_os = "linux", feature = "cpu-native"))]
         let Some(event) = crate::frameworks::media_player::n72_movie_touch(env, event) else {
             continue;
         };

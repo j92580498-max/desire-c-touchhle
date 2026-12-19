@@ -30,9 +30,9 @@ pub struct State {
     pending_notifications: VecDeque<(&'static str, id, Instant, bool)>,
     /// n72 fork: the movie playing in n72-player, and the fingers that went
     /// down while it played (theirs are not the app's touches).
-    #[cfg(feature = "cpu-native")]
+    #[cfg(all(target_os = "linux", feature = "cpu-native"))]
     movie: Option<n72::Movie>,
-    #[cfg(feature = "cpu-native")]
+    #[cfg(all(target_os = "linux", feature = "cpu-native"))]
     skip_fingers: std::collections::HashSet<crate::window::FingerId>,
 }
 impl State {
@@ -46,7 +46,7 @@ type MPMovieControlStyle = NSInteger;
 
 type MPMoviePlaybackState = NSInteger;
 const MPMoviePlaybackStateStopped: MPMoviePlaybackState = 0;
-#[cfg(feature = "cpu-native")]
+#[cfg(all(target_os = "linux", feature = "cpu-native"))]
 const MPMoviePlaybackStatePlaying: MPMoviePlaybackState = 1;
 
 // Values might not be correct, but as these are linked symbol constants, it
@@ -165,7 +165,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (MPMoviePlaybackState)playbackState {
-    #[cfg(feature = "cpu-native")]
+    #[cfg(all(target_os = "linux", feature = "cpu-native"))]
     if State::get(env).movie.as_ref().is_some_and(|m| m.player == this) {
         return MPMoviePlaybackStatePlaying;
     }
@@ -187,11 +187,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 // MPMediaPlayback implementation
 - (())play {
     // n72 fork: playing already (NOVA2 calls `play` twice): nothing to do.
-    #[cfg(feature = "cpu-native")]
+    #[cfg(all(target_os = "linux", feature = "cpu-native"))]
     if State::get(env).movie.as_ref().is_some_and(|m| m.player == this) {
         return;
     }
-    #[cfg(not(feature = "cpu-native"))]
+    #[cfg(not(all(target_os = "linux", feature = "cpu-native")))]
     log!("TODO: [(MPMoviePlayerController*){:?} play]", this);
     if let Some(old) = env.framework_state.media_player.movie_player.active_player {
         let _: () = msg![env; old stop];
@@ -203,7 +203,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
     // n72 fork: the movie in n72-player; handle_players posts the
     // notification when it ends. If it cannot be played, as before.
-    #[cfg(feature = "cpu-native")]
+    #[cfg(all(target_os = "linux", feature = "cpu-native"))]
     if n72::start(env, this) {
         return;
     }
@@ -229,7 +229,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     // n72 fork: the movie ends now; the notification follows from the run
     // loop (not from here: apps call `stop` in their handler of it), and the
     // player stays retained until it has been posted.
-    #[cfg(feature = "cpu-native")]
+    #[cfg(all(target_os = "linux", feature = "cpu-native"))]
     if State::get(env).movie.as_ref().is_some_and(|m| m.player == this) {
         n72::end(env, "stopped by the app");
         assert!(State::get(env).active_player.take() == Some(this));
@@ -238,7 +238,7 @@ pub const CLASSES: ClassExports = objc_classes! {
         );
         return;
     }
-    #[cfg(not(feature = "cpu-native"))]
+    #[cfg(not(all(target_os = "linux", feature = "cpu-native")))]
     log!("TODO: [(MPMoviePlayerController*){:?} stop]", this);
     if env.framework_state.media_player.movie_player.active_player.is_some() {
         // Some applications (like NOVA2) may send 2 `stop` messages for each
@@ -272,7 +272,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 /// status, send notifications if necessary.
 pub(super) fn handle_players(env: &mut Environment) {
     // n72 fork: the movie has ended (played out, or skipped by a touch).
-    #[cfg(feature = "cpu-native")]
+    #[cfg(all(target_os = "linux", feature = "cpu-native"))]
     if let Some(player) = n72::poll(env) {
         assert!(State::get(env).active_player.take() == Some(player));
         State::get(env).pending_notifications.push_back((
@@ -311,7 +311,7 @@ pub(super) fn handle_players(env: &mut Environment) {
 /// that finger's touch goes to the movie, not to the app, until it lifts.
 /// Returns the event (perhaps with fewer fingers) if anything of it is left
 /// for the app.
-#[cfg(feature = "cpu-native")]
+#[cfg(all(target_os = "linux", feature = "cpu-native"))]
 pub fn n72_movie_touch(
     env: &mut Environment,
     event: crate::window::Event,
@@ -336,7 +336,7 @@ pub fn n72_movie_touch(
     }
 }
 
-#[cfg(feature = "cpu-native")]
+#[cfg(all(target_os = "linux", feature = "cpu-native"))]
 mod n72 {
     //! Movies through n72-player (n72-alpine pkg/n72-tools/player): the
     //! iPod's hardware decoders, its pictures on the display's video plane

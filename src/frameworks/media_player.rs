@@ -42,5 +42,5 @@ pub fn handle_players(env: &mut crate::Environment) {
     movie_player::handle_players(env);
 }
 
-#[cfg(feature = "cpu-native")]
+#[cfg(all(target_os = "linux", feature = "cpu-native"))]
 pub use movie_player::n72_movie_touch;
