@@ -92,7 +92,10 @@ pub extern "C" fn SDL_main(
     }));
 
     // Empty args: brings up app picker.
-    match main([String::new()].into_iter()) {
+    let mut args = vec![String::new()];
+    #[cfg(all(target_arch = "arm", feature = "cpu-native"))]
+    args.push("--htc-desire-c".into());
+    match main(args.into_iter()) {
         Ok(_) => echo!("touchHLE finished"),
         Err(e) => echo!("touchHLE errored: {e:?}"),
     }

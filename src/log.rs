@@ -44,7 +44,7 @@ macro_rules! log_no_panic {
 /// when debugging.
 macro_rules! log_dbg {
     ($($arg:tt)+) => {
-        if $crate::log::ENABLED_MODULES.contains(&module_path!()) {
+        if cfg!(debug_assertions) && $crate::log::ENABLED_MODULES.contains(&module_path!()) {
             log!($($arg)*);
         }
     }

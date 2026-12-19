@@ -93,6 +93,32 @@ impl std::fmt::Debug for Thread {
     }
 }
 
+#[derive(Default)]
+pub struct LayerStats {
+    pub gl_calls: u64,
+    guest: Duration,
+    start: Option<Instant>,
+    frames: u32,
+}
+
+impl LayerStats {
+    pub fn present(&mut self) {
+        let now = Instant::now();
+        if let Some(start) = self.start {
+            self.frames += 1;
+            if self.frames < 60 {
+                return;
+            }
+            let elapsed = now.duration_since(start);
+            let seconds = elapsed.as_secs_f64().max(f64::EPSILON);
+            echo!("layer-stats GLES/frame={:.1} ms/frame={:.2} outside-guest={:.1}%",
+                self.gl_calls as f64 / 60.0, seconds * 1000.0 / 60.0,
+                elapsed.saturating_sub(self.guest).as_secs_f64() * 100.0 / seconds);
+        }
+        *self = Self { start: Some(now), ..Self::default() };
+    }
+}
+
 /// The struct containing the entire emulator state. Methods are provided for
 /// execution and management of threads.
 pub struct Environment {
@@ -115,6 +141,7 @@ pub struct Environment {
     pub libc_state: NullableBox<libc::State>,
     pub framework_state: NullableBox<frameworks::State>,
     pub mutex_state: NullableBox<mutex::MutexState>,
+    pub layer_stats: Option<LayerStats>,
     pub options: NullableBox<options::Options>,
     gdb_server: Option<Box<gdb::GdbServer>>,
     pub env_vars: HashMap<Vec<u8>, MutPtr<u8>>,
@@ -683,6 +710,7 @@ impl Environment {
             libc_state: Default::default(),
             mutex_state: Default::default(),
             framework_state: Default::default(),
+            layer_stats: options.layer_stats.then(LayerStats::default),
             options: NullableBox::new(options),
             gdb_server: None,
             env_vars: Default::default(),
@@ -817,6 +845,7 @@ impl Environment {
             libc_state: Default::default(),
             mutex_state: Default::default(),
             framework_state: Default::default(),
+            layer_stats: options.layer_stats.then(LayerStats::default),
             options: NullableBox::new(options),
             gdb_server: None,
             env_vars: Default::default(),
@@ -876,6 +905,7 @@ impl Environment {
             libc_state: NullableBox::null(),
             framework_state: NullableBox::null(),
             mutex_state: NullableBox::null(),
+            layer_stats: None,
             options: NullableBox::null(),
             gdb_server: None,
             env_vars: HashMap::new(),
@@ -1615,6 +1645,7 @@ impl Environment {
                             &mut self.cpu,
                             svc_pc,
                             svc,
+                            self.layer_stats.as_mut(),
                         ) {
                             f.call_from_guest(self);
                             if let Some(len) = self.options.zero_stack_after_guest_to_host_call {
@@ -1655,10 +1686,14 @@ impl Environment {
                 .remaining_ticks
                 .is_none_or(|remaining_ticks| remaining_ticks > 0)
             {
+                let start = self.layer_stats.as_ref().map(|_| Instant::now());
                 let state = self
                     .cpu
                     .run_or_step(&mut self.mem, self.remaining_ticks.as_mut());
 
+                if let (Some(stats), Some(start)) = (&mut self.layer_stats, start) {
+                    stats.guest += start.elapsed();
+                }
                 match self.handle_cpu_state(state) {
                     ThreadNextAction::Continue => {
                         if self.remaining_ticks.is_none() {

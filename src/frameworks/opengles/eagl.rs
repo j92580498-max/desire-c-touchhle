@@ -68,6 +68,7 @@ pub(super) struct EAGLContextHostObject {
     renderbuffer_drawable_bindings: Rc<RefCell<HashMap<GLuint, id>>>,
     fps_counter: Option<FpsCounter>,
     next_frame_due: Option<Instant>,
+    skip_next: bool,
     pub mapped_buffers: HashMap<GLuint, (MutPtr<GLvoid>, *mut GLvoid)>,
 }
 impl HostObject for EAGLContextHostObject {}
@@ -84,6 +85,7 @@ pub const CLASSES: ClassExports = objc_classes! {
         renderbuffer_drawable_bindings: Rc::new(RefCell::new(HashMap::new())),
         fps_counter: None,
         next_frame_due: None,
+        skip_next: false,
         mapped_buffers: HashMap::new(),
     });
     env.objc.alloc_object(this, host_object, &mut env.mem)
@@ -272,6 +274,19 @@ pub const CLASSES: ClassExports = objc_classes! {
     // delayed, so this needs to be checked before returning.
     let sleep_for = limit_framerate(&mut env.objc.borrow_mut::<EAGLContextHostObject>(this).next_frame_due, &env.options);
 
+    if let Some(stats) = &mut env.layer_stats {
+        stats.present();
+    }
+    if env.options.skip_present {
+        let ctx = env.objc.borrow_mut::<EAGLContextHostObject>(this);
+        ctx.skip_next = !ctx.skip_next;
+        if !ctx.skip_next {
+            if let Some(delay) = sleep_for {
+                env.sleep(delay);
+            }
+            return true;
+        }
+    }
     if env.options.print_fps {
         env
             .objc

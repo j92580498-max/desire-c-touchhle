@@ -32,7 +32,7 @@ fn ready_addr() -> u32 {
 
 pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| cfg!(feature = "cpu-native") && crate::window::Window::fixed_portrait_panel())
+    *ON.get_or_init(|| cfg!(target_os = "android") || crate::window::Window::fixed_portrait_panel())
 }
 
 /// The current host GL context is (`true`) or may not be (`false`) the

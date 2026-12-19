@@ -661,10 +661,11 @@ impl Dyld {
         cpu: &mut Cpu,
         svc_pc: u32,
         svc: u32,
+        stats: Option<&mut crate::environment::LayerStats>,
     ) -> Option<HostFunction> {
         match svc {
             Self::SVC_LAZY_LINK | Self::SVC_LAZY_LINK_RET_FLAG => {
-                self.do_lazy_link(bins, mem, cpu, svc_pc)
+                self.do_lazy_link(bins, mem, cpu, svc_pc, stats)
             }
             Self::SVC_THREAD_EXIT | Self::SVC_RETURN_TO_HOST => unreachable!(), // don't handle here
             Self::SVC_LINKED_FUNCTIONS_BASE.. => {
@@ -684,6 +685,9 @@ impl Dyld {
                     }
                     c[i] += 1;
                 }
+                if let Some(stats) = stats {
+                    stats.gl_calls += symbol.starts_with("_gl") as u64;
+                }
                 log_dbg!("Call to host function, already linked: {}", symbol);
                 Some(f)
             }
@@ -696,6 +700,7 @@ impl Dyld {
         mem: &mut Mem,
         cpu: &mut Cpu,
         svc_pc: u32,
+        stats: Option<&mut crate::environment::LayerStats>,
     ) -> Option<HostFunction> {
         // Links by restoring the original stub function, then updating
         // __la_symbol_ptr to the appropriate function.
@@ -811,9 +816,13 @@ impl Dyld {
             }
 
             cpu.invalidate_cache_range(stub_function_ptr.to_bits(), 4);
-            // n72 fork: hot pure functions are called without the gate.
-            #[cfg(all(target_arch = "arm", feature = "cpu-native"))]
-            crate::n72_direct::link(mem, symbol, stub_function_ptr.to_bits());
+            // Instrumented runs keep imports on the counted path.
+            if let Some(stats) = stats {
+                stats.gl_calls += symbol.starts_with("_gl") as u64;
+            } else {
+                #[cfg(all(target_arch = "arm", feature = "cpu-native"))]
+                crate::n72_direct::link(mem, symbol, stub_function_ptr.to_bits());
+            }
 
             log_dbg!(
                 "Linked {} at {:?} to host implementation",

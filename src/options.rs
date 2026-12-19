@@ -53,6 +53,8 @@ pub struct Options {
     pub gdb_listen_addrs: Option<Vec<SocketAddr>>,
     pub preferred_languages: Option<Vec<String>>,
     pub headless: bool,
+    pub layer_stats: bool,
+    pub skip_present: bool,
     pub print_fps: bool,
     pub fps_limit: Option<f64>,
     pub force_composition: bool,
@@ -86,6 +88,8 @@ impl Default for Options {
             gdb_listen_addrs: None,
             preferred_languages: None,
             headless: false,
+            layer_stats: false,
+            skip_present: false,
             print_fps: false,
             fps_limit: Some(60.0), // Original iPhone is 60Hz and uses v-sync,
             force_composition: false,
@@ -114,7 +118,15 @@ impl Options {
             Ok(arg)
         }
 
-        if arg == "--fullscreen" {
+        if arg == "--htc-desire-c" {
+            self.gles1_implementation = Some(GLESImplementation::GLES1Native);
+            self.scale_hack = NonZeroU32::MIN;
+            self.fps_limit = Some(30.0);
+        } else if arg == "--layer-stats" {
+            self.layer_stats = true;
+        } else if arg == "--skip-present" {
+            self.skip_present = true;
+        } else if arg == "--fullscreen" {
             self.fullscreen = true;
         } else if arg == "--upside-down" {
             self.initial_orientation = DeviceOrientation::PortraitUpsideDown;
