@@ -93,6 +93,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     env.framework_state.opengles.current_ctx_for_thread(env.current_thread).unwrap_or(nil)
 }
 + (bool)setCurrentContext:(id)context { // EAGLContext*
+    #[cfg(all(target_arch = "arm", feature = "cpu-native"))]
     crate::n72_direct::set_ready(false);
     retain(env, context);
 
