@@ -127,6 +127,8 @@ static mut N72_SLICE_EXPIRED: u32 = 0;
 std::arch::global_asm!(
     ".text",
     ".arm",
+    // These are local state, never interposable symbols in the Android DSO.
+    ".hidden {guest_ctx}, {host_sp}, {in_guest}",
     ".balign 4",
     ".global n72_asm_start",
     "n72_asm_start:",
