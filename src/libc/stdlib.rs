@@ -332,7 +332,7 @@ fn exit(env: &mut Environment, exit_code: i32) {
     // TODO: handle errno properly
     set_errno(env, 0);
 
-    echo!("App called exit(), exiting.");
+    echo!("App called exit({exit_code}), exiting.");
     std::process::exit(exit_code);
 }
 

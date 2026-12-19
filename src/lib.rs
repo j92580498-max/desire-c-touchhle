@@ -94,7 +94,22 @@ pub extern "C" fn SDL_main(
     // Empty args: brings up app picker.
     let mut args = vec![String::new()];
     #[cfg(all(target_arch = "arm", feature = "cpu-native"))]
-    args.push("--htc-desire-c".into());
+    {
+        args.push("--htc-desire-c".into());
+        // Only adb run-as or this app can write the private test directory.
+        // Never auto-run a guest placed on shared external storage.
+        extern "C" {
+            fn SDL_AndroidGetInternalStoragePath() -> *const std::ffi::c_char;
+        }
+        let dir = unsafe { SDL_AndroidGetInternalStoragePath() };
+        if !dir.is_null() {
+            let dir = unsafe { std::ffi::CStr::from_ptr(dir) }.to_string_lossy();
+            let test = PathBuf::from(dir.as_ref()).join("Green.app");
+            if test.join("Green").is_file() {
+                args.push(test.to_string_lossy().into_owned());
+            }
+        }
+    }
     match main(args.into_iter()) {
         Ok(_) => echo!("touchHLE finished"),
         Err(e) => echo!("touchHLE errored: {e:?}"),
