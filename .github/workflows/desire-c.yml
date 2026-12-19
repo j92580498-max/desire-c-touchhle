@@ -4,13 +4,20 @@ on:
     branches: [desire-c]
     paths-ignore: [.github/workflows/desire-gles.yml, "**.md", OPTIONS_HELP.txt]
   workflow_dispatch:
+    inputs:
+      artifact_run:
+        description: Reuse APK and Green from a prior Desire C workflow run
+        type: string
+        required: false
 concurrency:
   group: desire-apk-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 jobs:
   apk:
+    if: ${{ !inputs.artifact_run }}
     runs-on: ubuntu-22.04
     timeout-minutes: 55
     steps:
@@ -57,6 +64,7 @@ jobs:
             desire.apk
             apk.log
   guest:
+    if: ${{ !inputs.artifact_run }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -70,15 +78,20 @@ jobs:
             Green.app
             guest.log
   smoke:
+    if: ${{ !cancelled() && (inputs.artifact_run || (needs.apk.result == 'success' && needs.guest.result == 'success')) }}
     needs: [apk, guest]
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     steps:
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.artifact_run || github.run_id }}
           name: desire-apk
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.artifact_run || github.run_id }}
           name: guest
       - name: Boot 32-bit ARM Android and verify guest readback
         shell: bash
@@ -88,8 +101,16 @@ jobs:
           image='system-images;android-22;default;armeabi-v7a'
           "$sdk/sdkmanager" "$image" emulator
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
+          "$ANDROID_HOME/emulator/emulator" -version
           "$ANDROID_HOME/emulator/emulator" -avd desire -accel off -gpu swiftshader_indirect -no-audio -no-window -no-snapshot >boot.log 2>&1 &
-          timeout 1200 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 5; done'
+          pid=$!
+          until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+            if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 1200 )); then
+              tail -80 boot.log
+              exit 1
+            fi
+            sleep 5
+          done
           adb shell getprop ro.product.cpu.abi | grep armeabi-v7a
           adb install desire.apk | grep Success
           pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
