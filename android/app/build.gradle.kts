@@ -40,7 +40,7 @@ fun join(prefix: String, separator: String, branding: String): String {
 val desireC = providers.gradleProperty("desireC").isPresent
 
 android {
-    ndkVersion = "25.2.9519653"
+    ndkVersion = if (desireC) "23.2.8568313" else "25.2.9519653"
     compileSdk = 31
     buildFeatures {
         buildConfig = true
