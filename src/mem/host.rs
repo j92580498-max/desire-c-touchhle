@@ -107,7 +107,7 @@ pub(super) unsafe fn free_memory(
 /// without it ARM Linux refuses anything below 0x2000, and then apps whose
 /// code starts below 0x2000 cannot run.
 #[cfg(feature = "cpu-native")]
-pub(super) unsafe fn reserve_guest_arena() -> crate::mem::VAddr {
+pub(super) unsafe fn reserve_guest_arena() -> Result<crate::mem::VAddr, String> {
     use crate::cpu::{ARENA_BASE, ARENA_BASE_FALLBACK, ARENA_END};
     use libc::{
         mmap, MAP_ANONYMOUS, MAP_FAILED, MAP_NORESERVE, MAP_PRIVATE,
@@ -132,25 +132,25 @@ pub(super) unsafe fn reserve_guest_arena() -> crate::mem::VAddr {
             if base != ARENA_BASE {
                 log!(
                     "Warning: guest memory starts at {:#x}, not {:#x} (kernel without \
-                     CONFIG_ARM_LOW_USER_MAPPINGS). Apps with code below {:#x} will crash.",
+                     CONFIG_ARM_LOW_USER_MAPPINGS). Apps with code below {:#x} cannot load.",
                     base,
                     ARENA_BASE,
                     base
                 );
             }
-            return base;
+            return Ok(base);
         }
         if ptr != MAP_FAILED {
             // An old kernel that ignores MAP_FIXED_NOREPLACE put it elsewhere.
             unsafe { libc::munmap(ptr, (ARENA_END - base) as usize) };
         }
     }
-    panic!(
+    Err(format!(
         "Could not reserve guest memory at {:#x}..{:#x}: {} (is the host linked above it?)",
         ARENA_BASE,
         ARENA_END,
         std::io::Error::last_os_error()
-    );
+    ))
 }
 
 /// n72 fork, native CPU backend: make guest pages inaccessible (for the part

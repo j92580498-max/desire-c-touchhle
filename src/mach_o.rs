@@ -405,6 +405,13 @@ impl MachO {
                             vmaddr + slide,
                             vmsize
                         );
+                        #[cfg(feature = "cpu-native")]
+                        if (vmaddr as u64 + slide as u64) < into_mem.native_base() as u64
+                            || vmaddr as u64 + slide as u64 + vmsize as u64
+                                > Mem::MAIN_THREAD_STACK_LOW_END as u64
+                        {
+                            return Err("Mach-O segment outside host native mapping");
+                        }
                         into_mem.reserve(vmaddr + slide, vmsize);
 
                         // If filesize is less than vmsize, the rest of the

@@ -412,6 +412,8 @@ struct Region {
 #[derive(Default)]
 pub struct Gates {
     regions: Vec<Region>,
+    // Trampolines belong to the current mapping and expire with it.
+    commons: Vec<(u32, VAddr)>,
     /// Call site → its gate entry.
     sites: HashMap<VAddr, VAddr>,
 }
@@ -485,8 +487,6 @@ pub fn write_svc(mem: &mut Mem, site: VAddr, svc: u32) {
 /// the running guest thread (see `crate::n72_direct`). Read by the direct
 /// trampolines; anything else makes them take the gate.
 pub static mut N72_GL_DIRECT_READY: u32 = 0;
-/// The shared parts of the direct trampolines: (ready flag's address, routine).
-static N72_DIRECT_COMMON: std::sync::Mutex<Vec<(u32, VAddr)>> = std::sync::Mutex::new(Vec::new());
 
 /// n72 direct calls: make the stub at `site` (already linked to a gate with
 /// [write_svc]) call `host_fn` straight from guest code when `ready` (an
@@ -509,8 +509,7 @@ pub fn write_direct(mem: &mut Mem, site: VAddr, host_fn: u32, ready: u32) -> boo
         return false;
     };
     let in_range = |a: VAddr, b: VAddr| (a as i64 - b as i64).abs() < BRANCH_RANGE - 0x1000;
-    let mut commons = N72_DIRECT_COMMON.lock().unwrap();
-    let common = match commons.iter().find(|&&(r, c)| r == ready && in_range(c, site)) {
+    let common = match gates.commons.iter().find(|&&(r, c)| r == ready && in_range(c, site)) {
         Some(&(_, c)) => c,
         None => {
             let c = gates.alloc_near(mem, 20 * 4, Some(site));
@@ -546,7 +545,7 @@ pub fn write_direct(mem: &mut Mem, site: VAddr, host_fn: u32, ready: u32) -> boo
                 mem.write(Ptr::from_bits(c + 4 * i as u32), *w);
             }
             flush_icache(c, 20 * 4);
-            commons.push((ready, c));
+            gates.commons.push((ready, c));
             c
         }
     };
@@ -702,21 +701,21 @@ mod signals {
             }
             #[cfg(not(target_os = "android"))]
             {
-            let mut sev: libc::sigevent = std::mem::zeroed();
-            sev.sigev_notify = 4; // SIGEV_THREAD_ID (not exported by libc for musl)
-            sev.sigev_signo = timer_signal();
-            sev.sigev_notify_thread_id = libc::gettid();
-            let mut timer: libc::timer_t = std::mem::zeroed();
-            assert!(libc::timer_create(libc::CLOCK_MONOTONIC, &mut sev, &mut timer) == 0);
-            let period = libc::timespec {
-                tv_sec: 0,
-                tv_nsec: SLICE_NS,
-            };
-            let its = libc::itimerspec {
-                it_interval: period,
-                it_value: period,
-            };
-            assert!(libc::timer_settime(timer, 0, &its, std::ptr::null_mut()) == 0);
+                let mut sev: libc::sigevent = std::mem::zeroed();
+                sev.sigev_notify = 4; // SIGEV_THREAD_ID (not exported by libc for musl)
+                sev.sigev_signo = timer_signal();
+                sev.sigev_notify_thread_id = libc::gettid();
+                let mut timer: libc::timer_t = std::mem::zeroed();
+                assert!(libc::timer_create(libc::CLOCK_MONOTONIC, &mut sev, &mut timer) == 0);
+                let period = libc::timespec {
+                    tv_sec: 0,
+                    tv_nsec: SLICE_NS,
+                };
+                let its = libc::itimerspec {
+                    it_interval: period,
+                    it_value: period,
+                };
+                assert!(libc::timer_settime(timer, 0, &its, std::ptr::null_mut()) == 0);
             }
         });
     }
