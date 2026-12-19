@@ -12,4 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           git fetch https://github.com/n72-linux/touchHLE.git bfc4b01ade58a941c592f95b691bb039daf6fc60
-          git push origin FETCH_HEAD:refs/heads/base
+          git checkout --detach FETCH_HEAD
+          git rm -r .github/workflows
+          git -c user.email=actions@users.noreply.github.com -c user.name=Actions commit -m "Import source without activating upstream workflows"
+          git push origin HEAD:refs/heads/base
