@@ -30,13 +30,15 @@ jobs:
           path: Green.app
       - uses: Swatinem/rust-cache@v2
         with:
-          key: linux-gles
+          key: linux-gles-jammy
           cache-on-failure: true
       - shell: bash
         run: |
           exec > >(tee gles.log) 2>&1
           sudo apt-get update -qq
           sudo apt-get install -y mesa-utils libgl1-mesa-dri libegl-mesa0 libboost-dev libgl-dev libsndio-dev libgles1 libgles-dev libegl1-mesa-dev libxext-dev libxrandr-dev libxrender-dev libxfixes-dev libxi-dev libxcursor-dev libxss-dev libxxf86vm-dev libxinerama-dev xvfb xauth
+          # Do not reuse SDL feature probes from a runner with a newer glibc.
+          cargo clean -p sdl2-sys
           cargo test --lib
           cargo build --bin touchHLE
           export ALSOFT_DRIVERS=null SDL_VIDEO_X11_FORCE_EGL=1 LIBGL_ALWAYS_SOFTWARE=1 EGL_LOG_LEVEL=info
