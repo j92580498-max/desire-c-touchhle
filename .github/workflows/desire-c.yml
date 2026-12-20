@@ -117,9 +117,9 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           adb start-server
           Xvfb :99 -screen 0 800x600x24 >xvfb.log 2>&1 &
-          export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
+          export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=softpipe
           ls tools/lib64
-          export LD_LIBRARY_PATH="$PWD/tools/lib64/qt/lib:$PWD/tools/lib64:$PWD/tools/lib64/gles_mesa"
+          export LD_LIBRARY_PATH="$PWD/tools/lib64/qt/lib:$PWD/tools/lib64"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
           ldd tools/emulator64-arm
@@ -129,7 +129,10 @@ jobs:
           unset LD_LIBRARY_PATH
           export ANDROID_SERIAL=emulator-5554
           echo ANDROID_SERIAL=$ANDROID_SERIAL >> "$GITHUB_ENV"
-          timeout 150 adb wait-for-device
+          for i in {1..30}; do
+            kill -0 "$pid" || { tail -30 boot.log; exit 1; }
+            timeout 5 adb wait-for-device && break
+          done
           adb devices
           until timeout 12 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
             if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 480 )); then
