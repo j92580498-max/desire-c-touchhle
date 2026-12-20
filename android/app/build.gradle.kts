@@ -117,6 +117,7 @@ android {
     }
 
     applicationVariants.all {
+        if (desireC) preBuildProvider.configure { dependsOn(legacySdl) }
         val variantName = name.replaceFirstChar { char ->
             if (char.isLowerCase()) char.titlecase() else char.toString()
         }
@@ -132,7 +133,7 @@ android {
             }
         }
         getByName("main") {
-            if (desireC) java.srcDir(legacySdl) else java.srcDir(sdlSources)
+            if (desireC) java.srcDir(layout.buildDirectory.dir("generated/legacySdl")) else java.srcDir(sdlSources)
         }
     }
 
