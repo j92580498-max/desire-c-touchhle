@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       artifact_run:
-        description: Reuse APK and Green from a prior Desire C workflow run
+        description: Reuse APK from a prior Desire C workflow run
         type: string
         required: false
 concurrency:
@@ -64,7 +64,6 @@ jobs:
             desire.apk
             apk.log
   guest:
-    if: ${{ !inputs.artifact_run }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +77,7 @@ jobs:
             Green.app
             guest.log
   smoke:
-    if: ${{ !cancelled() && (inputs.artifact_run || (needs.apk.result == 'success' && needs.guest.result == 'success')) }}
+    if: ${{ !cancelled() && (inputs.artifact_run || needs.apk.result == 'success') && needs.guest.result == 'success' }}
     needs: [apk, guest]
     runs-on: ubuntu-22.04
     timeout-minutes: 35
@@ -91,7 +90,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.artifact_run || github.run_id }}
           name: guest
       - uses: actions/cache@v4
         with:
@@ -119,7 +117,7 @@ jobs:
           tools/emulator64-arm -avd desire -gpu off -no-audio -no-window -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
           pid=$!
           unset LD_LIBRARY_PATH
-          until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+          until timeout 12 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
             if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 1200 )); then
               tail -80 boot.log
               exit 1
@@ -127,14 +125,16 @@ jobs:
             sleep 5
           done
           adb shell getprop ro.product.cpu.abi | grep armeabi-v7a
-          adb install desire.apk | grep Success
+          timeout 120 adb install desire.apk | grep Success
           pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
           adb shell run-as "$pkg" mkdir -p files/Green.app
           for f in Green Info.plist; do
-            adb exec-in run-as "$pkg" sh -c "'cat > files/Green.app/$f'" < "Green.app/$f"
+            adb push "Green.app/$f" "/data/local/tmp/$f"
+            adb shell "run-as $pkg sh -c 'cat /data/local/tmp/$f > files/Green.app/$f'"
+            adb exec-out run-as "$pkg" cat "files/Green.app/$f" | cmp - "Green.app/$f"
           done
           adb logcat -c
-          adb shell am start -W -n "$pkg/org.touchhle.android.MainActivity"
+          timeout 120 adb shell am start -W -n "$pkg/org.touchhle.android.MainActivity"
           timeout 180 bash -c 'until adb logcat -d | grep -F "App called exit(0)"; do sleep 3; done'
       - if: always()
         run: |
