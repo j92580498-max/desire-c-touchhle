@@ -2,6 +2,10 @@ name: Beacon on Android 4.4 ARM
 on:
   workflow_dispatch:
     inputs:
+      low_text:
+        description: Exercise fixed-address code at 0x1000 on stock KitKat
+        type: boolean
+        default: false
       artifact_run:
         description: Successful ARMv7 APK run
         required: true
@@ -15,6 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - shell: bash
+        env:
+          LOW_TEXT: ${{ inputs.low_text }}
         run: bash android/beacon/build.sh 2>&1 | tee guest.log
       - uses: actions/upload-artifact@v4
         if: always()
@@ -118,6 +124,9 @@ jobs:
           sleep 5
           snap solved.png
           adb logcat -d >game.log
+          if [[ "${{ inputs.low_text }}" == true ]]; then
+            grep -F 'Native low text' game.log
+          fi
           grep -F 'Beacon state 0 moves 3' game.log
       - if: always()
         run: |
