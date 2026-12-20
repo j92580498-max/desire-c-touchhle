@@ -423,7 +423,9 @@ impl MachO {
                                 .and_then(|tail| tail.get(..filesize as usize))
                                 .ok_or("Truncated low text")?;
                             into_mem.load_low_text(src, vmaddr.checked_add(vmsize)
-                                .ok_or("Invalid text size")?, code.addr as u32)?;
+                                .ok_or("Invalid text size")?, code.addr as u32,
+                                u32::try_from(code.addr as u64 + code.size as u64)
+                                    .map_err(|_| "Invalid code size")?)?;
                             prefix_loaded = true;
                         }
                         if !low_text {

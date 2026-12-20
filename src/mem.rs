@@ -248,7 +248,7 @@ pub struct Mem {
     #[cfg(feature = "cpu-native")]
     host_gap: Option<(VAddr, VAddr)>,
     #[cfg(all(feature = "cpu-native", target_os = "android"))]
-    low_text: Option<(u32, u32)>,
+    low_text: Option<(u32, u32, u32)>,
     /// Gate entries for guest-to-host calls (see [crate::cpu::native]).
     #[cfg(feature = "cpu-native")]
     native_gates: crate::cpu::Gates,
@@ -397,7 +397,7 @@ impl Mem {
     // and the remainder of the program at their linked addresses. Reserve
     // a separate range for the prefix and its PC-relative branch targets.
     #[cfg(all(feature = "cpu-native", target_os = "android"))]
-    pub(crate) fn load_low_text(&mut self, src: &[u8], end: u32, code: u32)
+    pub(crate) fn load_low_text(&mut self, src: &[u8], end: u32, code: u32, code_end: u32)
         -> Result<(), &'static str>
     {
         use crate::cpu::TEXT_OFFSET;
@@ -419,20 +419,32 @@ impl Mem {
         // The full read-only section is needed for PC-relative constants.
         self.bytes_at_mut(Ptr::from_bits(TEXT_OFFSET+base), src.len() as u32)
             .copy_from_slice(src);
-        crate::cpu::flush_icache(TEXT_OFFSET+base, floor-base);
-        // An instruction fetch beyond the prefix returns to the original
-        // text via the native handler. Never modify the system mapping floor.
-        if unsafe { libc::mprotect((TEXT_OFFSET+floor) as *mut _, (end-floor) as usize,
-                                   libc::PROT_READ) } != 0 {
+        // ICS maps app_process at 0x8000. A direct Thumb branch from
+        // higher code into that page would execute Android instructions
+        // without faulting. Run complete __text pages together, leaving
+        // the final partial page and import stubs at their linked address.
+        let boundary = if self.host_gap.is_some() {
+            (code_end.min(end) & !(PAGE_SIZE - 1)).max(floor)
+        } else { floor };
+        crate::cpu::flush_icache(TEXT_OFFSET+base, boundary-base);
+        if boundary > floor && unsafe {
+            libc::mprotect(floor as *mut _, (boundary-floor) as usize, libc::PROT_READ)
+        } != 0 {
+            return Err("Could not set guest execution boundary");
+        }
+        if end > boundary && unsafe {
+            libc::mprotect((TEXT_OFFSET+boundary) as *mut _, (end-boundary) as usize,
+                           libc::PROT_READ)
+        } != 0 {
             return Err("Could not set native text boundary");
         }
-        self.low_text = Some((code, end));
-        log!("Native low text {code:#x}..{floor:#x} loaded at offset {TEXT_OFFSET:#x}");
+        self.low_text = Some((code, boundary, end));
+        log!("Native low text {code:#x}..{boundary:#x} loaded at offset {TEXT_OFFSET:#x}");
         Ok(())
     }
 
     #[cfg(all(feature = "cpu-native", target_os = "android"))]
-    pub(crate) fn low_text(&self) -> Option<(u32, u32)> { self.low_text }
+    pub(crate) fn low_text(&self) -> Option<(u32, u32, u32)> { self.low_text }
 
     // PC-relative loads from low code can target writable import slots.
     // Both views must observe the same dyld bindings and mutable globals.

@@ -256,7 +256,9 @@ pub fn flush_icache(base: VAddr, size: GuestUSize) {
 #[cfg(target_os = "android")]
 pub const TEXT_OFFSET: u32 = 0x0400_0000;
 #[cfg(target_os = "android")]
-static TEXT_RANGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static TEXT_FLOOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(target_os = "android")]
+static TEXT_START: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 #[cfg(target_os = "android")]
 static TEXT_END: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -381,15 +383,15 @@ impl Cpu {
         #[cfg(target_os = "android")]
         {
             use std::sync::atomic::Ordering::Relaxed;
-            if let Some((code, end)) = _mem.low_text() {
-                let floor = _mem.native_base();
+            if let Some((code, floor, end)) = _mem.low_text() {
                 TEXT_END.store(end, Relaxed);
-                TEXT_RANGE.store((floor << 12) | code, Relaxed);
+                TEXT_START.store(code, Relaxed);
+                TEXT_FLOOR.store(floor, Relaxed);
                 if (code..floor).contains(&self.launch[Self::PC]) {
                     self.launch[Self::PC] += TEXT_OFFSET;
                 }
             } else {
-                TEXT_RANGE.store(0, Relaxed);
+                TEXT_FLOOR.store(0, Relaxed);
             }
         }
         let res = unsafe { n72_enter_guest(&mut self.ctx, self.launch.as_ptr()) };
@@ -787,11 +789,10 @@ mod signals {
         // Data faults, null accesses and host faults retain normal handling.
         #[cfg(target_os = "android")]
         if in_guest && sig == libc::SIGSEGV && pc == mc.fault_address as usize {
-            use super::{TEXT_RANGE, TEXT_END, TEXT_OFFSET};
+            use super::{TEXT_START, TEXT_FLOOR, TEXT_END, TEXT_OFFSET};
             use std::sync::atomic::Ordering::Relaxed;
-            let range = TEXT_RANGE.load(Relaxed);
-            let floor = (range >> 24) << 12;
-            let code = range & 0xffffff;
+            let floor = TEXT_FLOOR.load(Relaxed);
+            let code = TEXT_START.load(Relaxed);
             let addr = pc as u32;
             if floor != 0 {
                 if (code..floor).contains(&addr) {

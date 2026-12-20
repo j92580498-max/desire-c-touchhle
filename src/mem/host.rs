@@ -175,7 +175,15 @@ pub(super) unsafe fn reserve_guest_arena() -> Result<(u32, Option<(u32, u32)>), 
             }
             unsafe { libc::munmap(base as *mut _, (low_end-base) as usize); }
         }
+        // Some early kernels place brk immediately after app_process.
+        // The picker and guests linked above that region can still run.
+        if reserve(high, ARENA_END) {
+            log!("Low guest addresses occupied by Android, starting at {high:#x}");
+            return Ok((high, None));
+        }
+        return Err("Android occupies the guest arena, including its upper region".into());
     }
+    #[cfg(not(target_os = "android"))]
     Err(format!(
         "Could not reserve guest memory at {:#x}..{:#x}: {} (is the host linked above it?)",
         ARENA_BASE,
