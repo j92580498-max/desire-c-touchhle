@@ -91,7 +91,7 @@ pub unsafe fn present_frame_with_tex_coords(
     gles.VertexPointer(2, gles11::FLOAT, 0, vertices.as_ptr() as *const GLvoid);
     gles.EnableClientState(gles11::TEXTURE_COORD_ARRAY);
     gles.TexCoordPointer(2, gles11::FLOAT, 0, tex_coords.as_ptr() as *const GLvoid);
-    let matrix = Matrix::<4>::from(&rotation_matrix);
+    let matrix = presentation_matrix(rotation_matrix);
     gles.MatrixMode(gles11::TEXTURE);
     gles.LoadMatrixf(matrix.columns().as_ptr() as *const _);
     gles.Enable(gles11::TEXTURE_2D);
@@ -121,5 +121,34 @@ pub unsafe fn present_frame_with_tex_coords(
         }
         gles.VertexPointer(2, gles11::FLOAT, 0, vertices.as_ptr() as *const GLvoid);
         gles.DrawArrays(gles11::TRIANGLES, 0, 6);
+    }
+}
+
+// Rotate around the center of the texture. Rotating around (0, 0) sends
+// landscape UVs negative, so CLAMP_TO_EDGE stretches one edge across the
+// entire screen. Non-power-of-two GLES textures cannot rely on REPEAT.
+fn presentation_matrix(rotation: Matrix<2>) -> Matrix<4> {
+    let [x, y] = rotation.transform([0.5, 0.5]);
+    let mut columns = *Matrix::<4>::from(&rotation).columns();
+    columns[3][0] = 0.5 - x;
+    columns[3][1] = 0.5 - y;
+    Matrix::from_columns(columns)
+}
+
+#[test]
+fn presentation_keeps_rotated_texture_in_bounds() {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    for angle in [0.0, FRAC_PI_2, -FRAC_PI_2, PI] {
+        let rotation = Matrix::<2>::z_rotation(angle);
+        for transform in [rotation, rotation.multiply(&Matrix::y_flip())] {
+            let matrix = presentation_matrix(transform);
+            for u in [0.0, 1.0] {
+                for v in [0.0, 1.0] {
+                    let [x, y, _, _] = matrix.transform([u, v, 0.0, 1.0]);
+                    assert!((-1e-6..=1.000001).contains(&x));
+                    assert!((-1e-6..=1.000001).contains(&y));
+                }
+            }
+        }
     }
 }
