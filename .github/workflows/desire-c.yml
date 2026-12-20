@@ -103,22 +103,33 @@ jobs:
           exec > >(tee emulator.log) 2>&1
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           sudo apt-get update -qq
-          sudo apt-get install -y libncurses5 libpulse0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libglu1-mesa libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
+          sudo apt-get install -y xvfb xauth libncurses5 libpulse0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libglu1-mesa libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
           image='system-images;android-22;default;armeabi-v7a'
           "$sdk/sdkmanager" "$image" emulator
           # Current QEMU2 launchers reject 32-bit ARM. Google SDK tools
           # 25.2.5 still ship the classic Goldfish emulator64-arm.
           test -s classic.zip || curl -fLsS --retry 3 https://dl.google.com/android/repository/tools_r25.2.5-linux.zip -o classic.zip
           unzip -q classic.zip 'tools/emulator64-arm' 'tools/lib64/*' 'tools/lib/*' 'tools/emulator64-crash-service'
+          adb start-server
+          Xvfb :99 -screen 0 800x600x24 >xvfb.log 2>&1 &
+          export DISPLAY=:99
           export LD_LIBRARY_PATH="$PWD/tools/lib64/qt/lib:$PWD/tools/lib64:$PWD/tools/lib64/gles_mesa"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
           ldd tools/emulator64-arm
-          tools/emulator64-arm -avd desire -gpu off -no-audio -no-window -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
+          tools/emulator64-arm -avd desire -gpu off -no-audio -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
           pid=$!
           unset LD_LIBRARY_PATH
+          sleep 7
+          adb devices
+          if ! adb devices | grep -q emulator-5554; then
+            adb connect 127.0.0.1:5555
+            export ANDROID_SERIAL=127.0.0.1:5555
+            echo ANDROID_SERIAL=$ANDROID_SERIAL >> "$GITHUB_ENV"
+          fi
           until timeout 12 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
-            if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 1200 )); then
+            if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 480 )); then
+              adb devices
               tail -80 boot.log
               exit 1
             fi
