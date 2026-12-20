@@ -1603,6 +1603,12 @@ impl Window {
         return 0;
     }
 
+    pub(crate) fn unrotated_panel(&self) -> bool {
+        Self::fixed_portrait_panel() ||
+            (cfg!(all(target_os = "android", feature = "cpu-native"))
+             && self.device_orientation == DeviceOrientation::Portrait)
+    }
+
     /// Transformation matrix for transforming between the window's co-ordinate
     /// space and the app's original co-ordinate space when rotation is in use
     /// (see [Self::rotate_device]). This returns a matrix appropriate for

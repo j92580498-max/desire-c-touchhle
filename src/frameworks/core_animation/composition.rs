@@ -174,13 +174,14 @@ pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<In
     let opacity = 1.0;
 
     let window = env.window.as_mut().unwrap();
+    let unrotated = window.unrotated_panel();
     let mut gles = window.make_internal_gl_ctx_current();
 
     // n72 fork: on the device's own panel (no scaling, no rotation, no
     // virtual cursor) draw straight into the window's framebuffer: the
     // render-to-texture pass plus the present pass cost the MBX a whole extra
     // full-screen render per frame.
-    let direct_to_window = crate::window::Window::fixed_portrait_panel()
+    let direct_to_window = unrotated
         && present_frame_args.0 == (0, 0, fb_width, fb_height)
         && present_frame_args.2.is_none();
 
@@ -188,9 +189,11 @@ pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<In
     // to the screen instead, but this way we can reuse the code for scaling and
     // rotating the screen and drawing the virtual cursor.
     let texture = if direct_to_window {
-        unsafe {
+        // The UI context starts on the window. PixelFlinger on ICS has
+        // GLES 1.0 and no OES framebuffer functions to call here.
+        if !cfg!(all(target_os = "android", feature = "cpu-native")) { unsafe {
             gles.BindFramebufferOES(gles11::FRAMEBUFFER_OES, 0);
-        }
+        } }
         0
     } else if let Some((texture, framebuffer)) = env
         .framework_state
@@ -283,7 +286,9 @@ pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<In
         gles.LoadIdentity();
 
         // One index buffer to rule them all
-        gles.BindBuffer(gles11::ELEMENT_ARRAY_BUFFER, misc_gl_objects.index_buffer);
+        if misc_gl_objects.index_buffer != 0 {
+            gles.BindBuffer(gles11::ELEMENT_ARRAY_BUFFER, misc_gl_objects.index_buffer);
+        }
     }
     std::mem::drop(gles);
 
@@ -316,8 +321,10 @@ pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<In
         gles.LoadIdentity();
         gles.MatrixMode(gles11::MODELVIEW);
         gles.LoadIdentity();
-        gles.BindBuffer(gles11::ARRAY_BUFFER, 0);
-        gles.BindBuffer(gles11::ELEMENT_ARRAY_BUFFER, 0);
+        if env.framework_state.core_animation.composition.misc_gl_objects.as_ref().unwrap().index_buffer != 0 {
+            gles.BindBuffer(gles11::ARRAY_BUFFER, 0);
+            gles.BindBuffer(gles11::ELEMENT_ARRAY_BUFFER, 0);
+        }
         assert_eq!(gles.GetError(), 0);
     }
 
@@ -702,6 +709,17 @@ fn ensure_misc_gl_objects<'a>(
     gles: &mut dyn GLES,
 ) -> &'a MiscGlObjects {
     slot.get_or_insert_with(|| {
+        // Use client arrays on the original ICS software driver. Its
+        // exported GLES 1.1 entry points do not implement buffer objects.
+        #[cfg(all(target_os = "android", feature = "cpu-native"))]
+        if unsafe { gles.driver_description() }.contains("OpenGL ES-CM 1.0") {
+            log!("Using GLES 1.0 client arrays for UI layers");
+            return MiscGlObjects {
+                rounded_corner_texture: std::cell::Cell::new(None),
+                basic_square_buffer: 0, flipped_square_buffer: 0,
+                rounded_vertex_buffer: 0, rounded_tex_coord_buffer: 0, index_buffer: 0,
+            };
+        }
         let [basic_square_buffer, flipped_square_buffer, rounded_vertex_buffer, rounded_tex_coord_buffer, index_buffer] =
             unsafe {
                 let mut array_buffers = [0; 5];
@@ -932,6 +950,9 @@ unsafe fn draw_layer_content(
     gles.MatrixMode(gles11::MODELVIEW);
     load_matrix(gles, *quad_matrix);
 
+    let client = misc.index_buffer == 0;
+    let square_indices = if client { SQUARE_INDICES.as_ptr().cast() } else { std::ptr::null() };
+
     // Draw background color, if any
     let have_background = if let Some(background_color) = host_obj.background_color {
         let CGColorHostObject { r, g, b, a, .. } = background_color;
@@ -950,29 +971,25 @@ unsafe fn draw_layer_content(
             gles.DisableClientState(gles11::TEXTURE_COORD_ARRAY);
 
             gles.EnableClientState(gles11::VERTEX_ARRAY);
-            gles.BindBuffer(gles11::ARRAY_BUFFER, misc.basic_square_buffer);
-            gles.VertexPointer(2, gles11::FLOAT, 0, 0 as *const GLvoid);
+            if client {
+                gles.VertexPointer(2, gles11::FLOAT, 0, BASIC_SQUARE_POINTS.as_ptr().cast());
+            } else {
+                gles.BindBuffer(gles11::ARRAY_BUFFER, misc.basic_square_buffer);
+                gles.VertexPointer(2, gles11::FLOAT, 0, std::ptr::null());
+            }
 
             gles.DrawElements(
                 gles11::TRIANGLES,
                 SQUARE_INDICES.len() as _,
                 gles11::UNSIGNED_BYTE,
-                0 as *const GLvoid,
+                square_indices,
             );
         } else {
             gles.Enable(gles11::TEXTURE_2D);
             let rounded_tex = ensure_rounded_corner_texture(&misc.rounded_corner_texture, gles);
             gles.BindTexture(gles11::TEXTURE_2D, rounded_tex);
             gles.EnableClientState(gles11::TEXTURE_COORD_ARRAY);
-            gles.BindBuffer(gles11::ARRAY_BUFFER, misc.rounded_tex_coord_buffer);
-            gles.TexCoordPointer(2, gles11::FLOAT, 0, 0 as *const GLvoid);
-
-            gles.EnableClientState(gles11::VERTEX_ARRAY);
-            gles.BindBuffer(gles11::ARRAY_BUFFER, misc.rounded_vertex_buffer);
-            upload_slice(
-                gles,
-                gles11::ARRAY_BUFFER,
-                &make_9patch_coords(
+            let vertices = make_9patch_coords(
                     [
                         0.0,
                         (radius / host_obj.bounds.size.width).min(0.5),
@@ -985,17 +1002,24 @@ unsafe fn draw_layer_content(
                         (1.0 - radius / host_obj.bounds.size.height).max(0.5),
                         1.0,
                     ],
-                ),
-                gles11::DYNAMIC_DRAW,
-            );
-            gles.VertexPointer(2, gles11::FLOAT, 0, 0 as *const GLvoid);
-
-            gles.DrawElements(
-                gles11::TRIANGLES,
-                INDICES_PER_9PATCH as _,
-                gles11::UNSIGNED_BYTE,
-                0 as *const GLvoid,
-            );
+                );
+            gles.EnableClientState(gles11::VERTEX_ARRAY);
+            if client {
+                let uv = make_9patch_coords([0.0, 1.0, 1.0, 0.0], [0.0, 1.0, 1.0, 0.0]);
+                let indices = make_9patch_indices();
+                gles.TexCoordPointer(2, gles11::FLOAT, 0, uv.as_ptr().cast());
+                gles.VertexPointer(2, gles11::FLOAT, 0, vertices.as_ptr().cast());
+                gles.DrawElements(gles11::TRIANGLES, INDICES_PER_9PATCH as _,
+                    gles11::UNSIGNED_BYTE, indices.as_ptr().cast());
+            } else {
+                gles.BindBuffer(gles11::ARRAY_BUFFER, misc.rounded_tex_coord_buffer);
+                gles.TexCoordPointer(2, gles11::FLOAT, 0, std::ptr::null());
+                gles.BindBuffer(gles11::ARRAY_BUFFER, misc.rounded_vertex_buffer);
+                upload_slice(gles, gles11::ARRAY_BUFFER, &vertices, gles11::DYNAMIC_DRAW);
+                gles.VertexPointer(2, gles11::FLOAT, 0, std::ptr::null());
+                gles.DrawElements(gles11::TRIANGLES, INDICES_PER_9PATCH as _,
+                    gles11::UNSIGNED_BYTE, std::ptr::null());
+            }
         };
 
         true
@@ -1082,27 +1106,33 @@ unsafe fn draw_layer_content(
         }
 
         gles.EnableClientState(gles11::VERTEX_ARRAY);
-        gles.BindBuffer(gles11::ARRAY_BUFFER, misc.basic_square_buffer);
-        gles.VertexPointer(2, gles11::FLOAT, 0, 0 as *const GLvoid);
+        if client {
+            gles.VertexPointer(2, gles11::FLOAT, 0, BASIC_SQUARE_POINTS.as_ptr().cast());
+        } else {
+            gles.BindBuffer(gles11::ARRAY_BUFFER, misc.basic_square_buffer);
+            gles.VertexPointer(2, gles11::FLOAT, 0, std::ptr::null());
+        }
 
         gles.EnableClientState(gles11::TEXTURE_COORD_ARRAY);
         // Normal images will have top-to-bottom row order, but OpenGL ES
         // expects bottom-to-top, so flip the UVs in that case.
-        gles.BindBuffer(
-            gles11::ARRAY_BUFFER,
-            if host_obj.contents != nil {
+        if client {
+            let uv = if host_obj.contents != nil { &BASIC_SQUARE_POINTS } else { &FLIPPED_SQUARE_POINTS };
+            gles.TexCoordPointer(2, gles11::FLOAT, 0, uv.as_ptr().cast());
+        } else {
+            gles.BindBuffer(gles11::ARRAY_BUFFER, if host_obj.contents != nil {
                 misc.basic_square_buffer
             } else {
                 misc.flipped_square_buffer
-            },
-        );
-        gles.TexCoordPointer(2, gles11::FLOAT, 0, 0 as *const GLvoid);
+            });
+            gles.TexCoordPointer(2, gles11::FLOAT, 0, std::ptr::null());
+        }
         gles.Enable(gles11::TEXTURE_2D);
         gles.DrawElements(
             gles11::TRIANGLES,
             SQUARE_INDICES.len() as _,
             gles11::UNSIGNED_BYTE,
-            0 as *const GLvoid,
+            square_indices,
         );
     }
 }
