@@ -8,6 +8,12 @@ adb shell getprop ro.product.cpu.abi
 adb shell cat /proc/cpuinfo
 ```
 
+## Add games with a file manager
+
+On Android 5 through 10, open the Desire C build once. Allow storage access if prompted. Open the phone’s main shared storage and look for **touchHLE** beside **Download** and **Bluetooth**. Copy a trusted unencrypted `.ipa` file or an extracted `.app` directory directly into **touchHLE**. Close and reopen the emulator and tap the game in the picker. No ADB or extra subfolder is needed.
+
+The shared folder is `/sdcard/touchHLE`. It survives uninstall. Other apps may modify it on older Android, so only launch files you trust. Existing games in the app-specific folder still appear. Options and saves stay in their original locations. If permission was denied, enable storage in Android app settings and reopen. On Android 11 and later use the existing app-specific location. This build does not request all-files access.
+
 ## Install and check
 
 1. On a compatible test device, download the **desire-apk** artifact from a successful APK job in [Desire C](https://github.com/j92580498-max/desire-c-touchhle/actions/workflows/desire-c.yml). Extract it and run `adb install -r desire.apk`. Each CI build uses a debug signature. A signature mismatch can prevent replacement. Back up saves before uninstalling anything.
@@ -17,7 +23,7 @@ adb shell cat /proc/cpuinfo
 ```
 pkg=org.touchhle.android.unofficial
 dir=/sdcard/Android/data/$pkg/files
-adb push MyDemo.app "$dir/touchHLE_apps/"
+adb push MyDemo.app /sdcard/touchHLE/
 adb pull "$dir/touchHLE_options.txt" .
 ```
 
@@ -48,7 +54,7 @@ The counters measure GLES imports per requested presentation, mean milliseconds 
 
 The existing profile for `com.ooi.supermonkeyball` selects landscape left and a 24-degree tilt offset. The fork also has compatibility code for its OpenAL calls, locale comparisons, fonts and repeated URL requests. None of these establishes that the game launches on Android ARMv7.
 
-On API 21 or newer, copy a trusted compatible IPA you are entitled to use to `$dir/touchHLE_apps/`. Keep the game out of CI. In touchHLE_options.txt add `com.ooi.supermonkeyball: --layer-stats`. Check the ARMv6 slice and GLES driver in logcat. Verify intro sound, menu text, tilt at rest, steering in both directions, and pause/resume. Record three counter lines from one level, then remove the option and compare input responsiveness. If the log shows a segment outside the native mapping, record its required base and the lowest mapping allowed by Android.
+On Android 5–10, copy a trusted compatible IPA you are entitled to use to `/sdcard/touchHLE/`. Keep the game out of CI. In touchHLE_options.txt add `com.ooi.supermonkeyball: --layer-stats`. Check the ARMv6 slice and GLES driver in logcat. Verify intro sound, menu text, tilt at rest, steering in both directions, and pause/resume. Record three counter lines from one level, then remove the option and compare input responsiveness. If the log shows a segment outside the native mapping, record its required base and the lowest mapping allowed by Android.
 
 ## Automated launch
 

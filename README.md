@@ -1,3 +1,7 @@
+> **HTC Desire C experimental port** · [Setup and game folder](DESIRE-C.md) · [Developer handoff](HANDOFF.md) · [APK builds](https://github.com/j92580498-max/desire-c-touchhle/actions/workflows/desire-c.yml)
+>
+> This branch adds native 32-bit ARM Android support. The APK requires Android 5.0 or later. Stock Android 4.x remains unsupported.
+
 # touchHLE: high-level emulator for early iOS apps
 
 **touchHLE** is a high-level emulator for early iOS apps. It runs on modern desktop operating systems and Android, and is written in Rust.
