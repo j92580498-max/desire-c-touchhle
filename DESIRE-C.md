@@ -1,6 +1,8 @@
 # HTC Desire C experiment
 
-The experimental ARMv7 APK targets Android 4.4 (API 19) or newer. Android 4.0–4.3 cannot install it. [Verified API 19 APK](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50635665740/artifacts/17370450769). Check the phone before downloading. A compatible OS would also need a working Adreno driver.
+Use the [ARMv7 APK from run 50664131575](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50664131575/artifacts/17381796713) for the Android 4 experiments. Extract `desire.apk` before installing. The older KitKat-only builds require API 19 and can produce a parse error on HTC Sense 4.
+
+The installer minimum is Android 2.3 (API 9). The native build uses the oldest sysroot in NDK r23c (API 16) with compatibility code for API 15. Android 2.3.7 accepted the package in a 32-bit ARM test. Gingerbread cannot start the SDL activity and lacks several native library functions. Android 2.3.0–2.3.2 have no installation test here. Use Android 4 for game tests. Real HTC Sense firmware and Adreno 200 remain unverified.
 
 ```
 adb shell getprop ro.build.version.sdk
@@ -10,9 +12,15 @@ adb shell cat /proc/cpuinfo
 
 ## Add games with a file manager
 
-On Android 4.4 through 10, open the Desire C build once. Allow storage access if prompted. Open the phone’s main shared storage and look for **touchHLE** beside **Download** and **Bluetooth**. Copy a trusted unencrypted `.ipa` file or an extracted `.app` directory directly into **touchHLE**. Close and reopen the emulator and tap the game in the picker. No ADB or extra subfolder is needed.
+On Android 4.0.3 through 10, open the Desire C build once. Allow storage access if prompted. Open the phone’s main shared storage and look for **touchHLE** beside **Download** and **Bluetooth**. Copy a trusted unencrypted `.ipa` file or an extracted `.app` directory directly into **touchHLE**. Close and reopen the emulator and tap the game in the picker. No ADB or extra subfolder is needed.
 
 The shared folder is `/sdcard/touchHLE`. It survives uninstall. Other apps may modify it on older Android, so only launch files you trust. Existing games in the app-specific folder still appear. Options and saves stay in their original locations. If permission was denied, enable storage in Android app settings and reopen. On Android 11 and later use the existing app-specific location. This build does not request all-files access.
+
+## Diagnosing a blank menu on Android 4
+
+Check `Android/data/org.touchhle.android.unofficial/files/touchHLE_log.txt` on shared storage. A line saying `Shared picker count=1` confirms discovery only. Build 7e68a2f logs SDL startup, display size, input, sensors and graphics context creation. Keep the log before reopening because each launch replaces it.
+
+On the API 15 test image, `app_process` starts at 0x8000 and the Android heap sits inside the old guest range. The launcher now reserves two regions around that heap when needed. Look for `Native guest memory excludes Android heap`. A fixed-address game that overlaps a host allocation can still fail. Never lower kernel protections to make it load.
 
 ## Play Beacon
 
@@ -53,10 +61,10 @@ The counters measure GLES imports per requested presentation, mean milliseconds 
 
 * Based on [n72-linux/touchHLE bfc4b01](https://github.com/n72-linux/touchHLE/tree/bfc4b01ade58a941c592f95b691bb039daf6fc60) under MPL-2.0. See README.md, dev-docs/building.md, CONTRIBUTING.md and OPTIONS_HELP.txt. Searches covered n72-native, HyperHLE-Reborn branches, Android ARMv7 touchHLE forks, EAGLContext, fixed mappings, EGL ES1 and PVRTC. No drop-in 32-bit Dynarmic backend was found. The existing ARM gates, native GLES and credited PowerVR decompressor were reused.
 * The loader prefers ARMv6 in fat files. The host uses Rust armv7-linux-androideabi, including its VFPv3-D16 baseline. Runtime HWCAP reporting cannot lower the host ABI to ARMv6. The app uses VFP d0–d15 in its gate. The profile pins r23c for non-NEON CMake support and Rust 1.93 for the SDL build script. See [Rust Android support](https://doc.rust-lang.org/rustc/platform-support/android.html) and [NDK OS compatibility](https://github.com/android/ndk/wiki/Compatibility).
-* The native path reserves an arena below 256 MiB. It tries 4, 8, 32 and 64 KiB bases without overwriting host mappings. On 32-bit Android the loader can run an early fixed-address ARM executable when the initial read-only code spans the mapping floor. It places the low code at a 16 MiB offset inside the arena and shares the data segment using Android ashmem. Branches across the split can incur a signal. This is not a general relocator. Other layouts, direct data loads below the floor and systems that restrict ashmem or executable pages can still fail. The stock Dynarmic host backends require x86_64 or AArch64. There is no 32-bit automatic fallback.
+* The native path reserves an arena below 256 MiB. It tries 4, 8, 32 and 64 KiB bases without overwriting host mappings. On 32-bit Android the loader can run an early fixed-address ARM executable when the initial read-only code spans the mapping floor. It places the low code at a 64 MiB offset inside the arena and shares the data segment using Android ashmem. Branches across the split can incur a signal. This is not a general relocator. Other layouts, direct data loads below the floor and systems that restrict ashmem or executable pages can still fail. The stock Dynarmic host backends require x86_64 or AArch64. There is no 32-bit automatic fallback.
 * Android uses SDL's EGL context and GLES 1.1 symbols. Desktop GL 2.1 translation is excluded from the native Android profile. No Vulkan, ANGLE or wgpu renderer is selected. GLES2 and GLES3 EAGL contexts remain unsupported. A working GLES1 driver with OES framebuffer support is required. Some presentation paths still copy the guest framebuffer for iOS composition and rotation.
 * PVRTC is uploaded directly when supported. Otherwise one decode per upload gives an RGBA4444 texture on this profile. Expect reduced color and alpha precision. Explicit reuploads are decoded again. OpenAL requests 22.05 kHz and 30 Hz refresh for default contexts and retries driver defaults on failure.
-* Build with Gradle 8.11.1, JDK 17 and `gradle -p android -PdesireC :app:assembleRelease` using the tool versions and SDK setup in .github/workflows/desire-c.yml. Omitting the property preserves arm64. The API 19 smoke job places a self-written ARMv6 IPA in the shared folder, checks discovery, then taps its icon. Green clears an offscreen RGB565 framebuffer and checks a pixel. Its success criterion is guest exit code zero. The captured screen is diagnostic and cannot show an offscreen pixel. No emulator timing predicts Adreno 200 performance.
+* Build with Gradle 8.11.1, JDK 17 and `gradle -p android -PdesireC :app:assembleRelease` using the tool versions and SDK setup in .github/workflows/desire-c.yml. Omitting the property preserves arm64. The API 10 check verifies installation and package registration. Each API 15 and 19 smoke job places a self-written ARMv6 IPA in the shared folder, checks discovery, then taps its icon. Green clears an offscreen RGB565 framebuffer and checks a pixel. Its success criterion is guest exit code zero. The captured screen is diagnostic and cannot show an offscreen pixel. No emulator timing predicts Adreno 200 performance.
 
 ### Android 4.4 results
 
