@@ -1,6 +1,6 @@
 # HTC Desire C experiment
 
-Use the [ARMv7 APK from run 50664131575](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50664131575/artifacts/17381796713) for the Android 4 experiments. Extract `desire.apk` before installing. The older KitKat-only builds require API 19 and can produce a parse error on HTC Sense 4.
+Use the [ARMv7 APK from run 50666791697](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50666791697/artifacts/17382193302) for the Android 4 experiments. Extract `desire.apk` before installing. The older KitKat-only builds require API 19 and can produce a parse error on HTC Sense 4.
 
 The installer minimum is Android 2.3 (API 9). The native build uses the oldest sysroot in NDK r23c (API 16) with compatibility code for API 15. Android 2.3.7 accepted the package in a 32-bit ARM test. Gingerbread cannot start the SDL activity and lacks several native library functions. Android 2.3.0–2.3.2 have no installation test here. Use Android 4 for game tests. Real HTC Sense firmware and Adreno 200 remain unverified.
 
@@ -18,11 +18,17 @@ The shared folder is `/sdcard/touchHLE`. It survives uninstall. Other apps may m
 
 ## Diagnosing a blank menu on Android 4
 
-Check `Android/data/org.touchhle.android.unofficial/files/touchHLE_log.txt` on shared storage. A line saying `Shared picker count=1` confirms discovery only. Build 7e68a2f logs SDL startup, display size, input, sensors and graphics context creation. Keep the log before reopening because each launch replaces it.
+Check `Android/data/org.touchhle.android.unofficial/files/touchHLE_log.txt` on shared storage. A line saying `Shared picker count=1` confirms discovery only. Build 3a56f6a logs SDL startup, display size, input, sensors and graphics context creation. Keep the log before reopening because each launch replaces it.
 
 On the API 15 test image, `app_process` starts at 0x8000 and the Android heap sits inside the old guest range. The launcher now reserves two regions around that heap when needed. Look for `Native guest memory excludes Android heap`. A fixed-address game that overlaps a host allocation can still fail. Never lower kernel protections to make it load.
 
+On the 4.0.3 SDK image with Linux 2.6.29, Android uses 0x8000 through the first few MiB. The log says `Low guest addresses occupied by Android`. In that case start with the high-linked Beacon build. Kernel version and memory layout on HTC firmware can differ from the SDK. The original 4.0.3 image also has GLES 1.0 PixelFlinger. The 320×480 portrait UI draws directly to the window and uses client arrays there.
+
 ## Play Beacon
+
+[Run 50667155159](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50667155159) installed 3a56f6a on stock Android 4.0.3 ARM with 512 MiB of RAM and PixelFlinger. [Screenshots and logcat](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50667155159/artifacts/17382553253) show the picker, the first board and the solved puzzle after three taps. Extract [the matching game](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50667155159/artifacts/17381549827) into the shared folder. Tap the upper-left, center and lower-right tiles. The last status in the log should be `Beacon state 0 moves 3`.
+
+For the original 4.0.3 image, select **ics** in the [Beacon workflow](https://github.com/j92580498-max/desire-c-touchhle/actions/workflows/beacon.yml) and leave **low_text** off. This links the self-written ARMv6 executable at 0x4000000. Extract `Beacon.ipa` from the **guest** artifact, leave the IPA intact and put it in `/sdcard/touchHLE`.
 
 The [low-address regression](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50637631276) placed a test entry at 0x5000, below the stock 0x8000 limit, and verified the puzzle was solved in three taps.
 
@@ -71,6 +77,8 @@ The counters measure GLES imports per requested presentation, mean milliseconds 
 [Run 50608304582](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50608304582) installed the APK on API 19 ARMv7, discovered Green and exited successfully after the GLES1 framebuffer check. The KitKat build pins NDK r23c, targets API 19 for SDL and OpenAL, and supplies old Bionic compatibility functions in src/cpu/bionic.c. This is below the official minimum of modern Rust Android toolchains. The 64-bit build still targets API 21. The APK alone cannot change an Android kernel's address policy.
 
 ## Super Monkey Ball 1.0 on a test device
+
+**ICS limits.** On stock 4.0.4 build dd69b67 displayed the SEGA and Other Ocean logos, then crashed before the menu. On the stock 4.0.3 emulator Android occupies addresses required by the game. Beacon is the verified 4.0.3 test. HTC hardware may have a different memory layout.
 
 The existing profile for `com.ooi.supermonkeyball` selects landscape left and a 24-degree tilt offset. The fork also has compatibility code for its OpenAL calls, locale comparisons, fonts and repeated URL requests.
 
