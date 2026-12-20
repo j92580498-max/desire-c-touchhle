@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#define _GNU_SOURCE
 #include <sys/ucontext.h>
 #include <signal.h>
 #include <time.h>
@@ -78,4 +79,18 @@ int __wrap_dl_iterate_phdr(visitor visit, void *arg) {
     }
     fclose(maps);
     return result;
+}
+
+// Diagnose checked copies on old Bionic where debuggerd drops the call site.
+#include <android/log.h>
+extern void *__real___memcpy_chk(void *, const void *, size_t, size_t);
+void *__wrap___memcpy_chk(void *dst, const void *src, size_t count, size_t bound) {
+    if (count > bound) {
+        Dl_info info = {0};
+        void *caller = __builtin_return_address(0);
+        dladdr(caller, &info);
+        __android_log_print(ANDROID_LOG_ERROR, "KitKat", "copy %u bytes into %u at %s+%x",
+          count, bound, info.dli_fname, (unsigned)caller-(unsigned)info.dli_fbase);
+    }
+    return __real___memcpy_chk(dst, src, count, bound);
 }
