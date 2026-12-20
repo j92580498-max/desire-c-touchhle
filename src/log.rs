@@ -15,7 +15,12 @@ use std::sync::LazyLock;
 /// who don't have access to ADB, so we also write to a log file.
 pub fn get_log_file() -> &'static File {
     static LOG_FILE: LazyLock<File> = LazyLock::new(|| {
-        File::create(crate::paths::user_data_base_path().join("touchHLE_log.txt")).unwrap()
+        let path = crate::paths::user_data_base_path().join("touchHLE_log.txt");
+        let file = File::create(&path).unwrap();
+        // SDL also appends window startup diagnostics on ARMv7.
+        #[cfg(all(target_os = "android", feature = "cpu-native"))]
+        let file = { drop(file); File::options().append(true).open(path).unwrap() };
+        file
     });
 
     &LOG_FILE

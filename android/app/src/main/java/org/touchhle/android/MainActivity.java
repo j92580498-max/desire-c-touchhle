@@ -59,6 +59,15 @@ public class MainActivity extends SDLActivity {
     }
 
     @Override
+    protected org.libsdl.app.SDLSurface createSDLSurface(android.content.Context context) {
+        org.libsdl.app.SDLSurface surface = super.createSDLSurface(context);
+        if (BuildConfig.DESIRE_C) {
+            surface.getHolder().setFormat(android.graphics.PixelFormat.RGB_565);
+        }
+        return surface;
+    }
+
+    @Override
     protected String[] getLibraries() {
         return new String[]{
             "c++_shared",

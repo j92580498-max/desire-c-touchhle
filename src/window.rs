@@ -366,13 +366,22 @@ impl Window {
             let screen_size = video_ctx.display_bounds(0).unwrap().size();
             let (width, height) = rotate_fullscreen_size(device_orientation, screen_size);
             #[cfg(all(target_os = "android", feature = "cpu-native"))]
-            echo!("Creating fullscreen SDL window {width}x{height}");
-            let window = video_ctx
-                .window(title, width, height)
-                .fullscreen()
-                .opengl()
-                .build()
-                .unwrap();
+            {
+                // The Android theme already provides fullscreen. Do not ask
+                // SDL to resize the surface again on the legacy activity.
+                let attr = video_ctx.gl_attr();
+                attr.set_red_size(5);
+                attr.set_green_size(6);
+                attr.set_blue_size(5);
+                attr.set_alpha_size(0);
+                attr.set_depth_size(16);
+                echo!("Creating Android RGB565 window {width}x{height}");
+            }
+            let mut builder = video_ctx.window(title, width, height);
+            if !cfg!(all(target_os = "android", feature = "cpu-native")) {
+                builder.fullscreen();
+            }
+            let window = builder.opengl().build().unwrap();
             window
         } else if fullscreen {
             let (width, height) = video_ctx.display_bounds(0).unwrap().size();
