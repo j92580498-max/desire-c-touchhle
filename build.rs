@@ -17,7 +17,7 @@ pub fn main() {
     {
         rerun_if_changed(Path::new("src/cpu/bionic.c"));
         cc::Build::new().file("src/cpu/bionic.c").compile("bionic_cpu");
-        for name in ["sigemptyset", "sigaddset", "signal", "strtof", "dl_iterate_phdr"] {
+        for name in ["sigemptyset", "sigaddset", "signal", "strtof", "dl_iterate_phdr", "getauxval", "posix_memalign", "log2", "log2f"] {
             println!("cargo:rustc-link-arg=-Wl,--wrap={name}");
         }
         println!("cargo:rustc-link-arg=-Wl,--hash-style=both");

@@ -79,3 +79,39 @@ int __wrap_dl_iterate_phdr(visitor visit, void *arg) {
     fclose(maps);
     return result;
 }
+
+// Rust std and the CPU feature probe use functions added after ICS.
+// Read the same kernel-provided auxiliary vector on older bionic.
+#include <errno.h>
+#include <malloc.h>
+#include <math.h>
+unsigned long __wrap_getauxval(unsigned long key) {
+    typedef unsigned long (*lookup_t)(unsigned long);
+    lookup_t lookup = (lookup_t)dlsym(RTLD_DEFAULT, "getauxval");
+    if (lookup) return lookup(key);
+    FILE *file = fopen("/proc/self/auxv", "rb");
+    if (!file) return 0;
+    unsigned long entry[2];
+    while (fread(entry, sizeof(entry), 1, file) == 1 && entry[0]) {
+        if (entry[0] == key) {
+            fclose(file);
+            return entry[1];
+        }
+    }
+    fclose(file);
+    errno = ENOENT;
+    return 0;
+}
+
+int __wrap_posix_memalign(void **ptr, size_t alignment, size_t size) {
+    if (alignment < sizeof(void *) || (alignment & (alignment - 1))) return EINVAL;
+    int saved = errno;
+    void *allocation = memalign(alignment, size);
+    errno = saved;
+    if (!allocation) return ENOMEM;
+    *ptr = allocation;
+    return 0;
+}
+
+double __wrap_log2(double x) { return log(x) * 1.4426950408889634; }
+float __wrap_log2f(float x) { return (float)__wrap_log2(x); }

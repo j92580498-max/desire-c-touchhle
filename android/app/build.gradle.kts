@@ -39,6 +39,22 @@ fun join(prefix: String, separator: String, branding: String): String {
 
 val desireC = providers.gradleProperty("desireC").isPresent
 
+val sdlSources = "${rootDir.parentFile}/vendor/SDL/android-project/app/src/main/java"
+// Preserve the pinned SDL submodule and adapt only the ARMv7 source set.
+val legacySdl by tasks.registering(Sync::class) {
+    from(sdlSources)
+    into(layout.buildDirectory.dir("generated/legacySdl"))
+    filteringCharset = "UTF-8"
+    filesMatching("**/SDLControllerManager.java") {
+        filter { line: String ->
+            line.replace("String desc = joystickDevice.getDescriptor();",
+                "String desc = Build.VERSION.SDK_INT >= 16 ? joystickDevice.getDescriptor() : null;")
+                .replace("Vibrator vib = device.getVibrator();",
+                    "if (Build.VERSION.SDK_INT < 16 || device == null) continue; Vibrator vib = device.getVibrator();")
+        }
+    }
+}
+
 android {
     ndkVersion = if (desireC) "23.2.8568313" else "25.2.9519653"
     compileSdk = 31
@@ -116,7 +132,7 @@ android {
             }
         }
         getByName("main") {
-            java.srcDir("${rootDir.parentFile}/vendor/SDL/android-project/app/src/main/java")
+            if (desireC) java.srcDir(legacySdl) else java.srcDir(sdlSources)
         }
     }
 

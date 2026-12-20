@@ -168,6 +168,7 @@ jobs:
           }
           snap picker.png
           adb logcat -d >picker.log
+          grep -Ei "UnsatisfiedLink|dlopen|FATAL|Exception|SDL/APP|linker|cannot locate|NoSuchMethod" picker.log |tail -28 || true
           adb shell am force-stop "$pkg"
           mkdir Payload
           cp -r Green.app Payload/
