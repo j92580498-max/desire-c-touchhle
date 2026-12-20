@@ -133,12 +133,21 @@ pub fn user_data_base_path() -> Cow<'static, Path> {
         // APIs to get paths for both. We use the "external storage" because
         // it's more likely to be user-accessible.
         extern "C" {
+            fn SDL_AndroidGetInternalStoragePath() -> *const std::ffi::c_char;
             fn SDL_AndroidGetExternalStoragePath() -> *const std::ffi::c_char;
         }
         let path = SDL_AndroidGetExternalStoragePath();
+        // Opening the log file also calls this function. Logging through
+        // log! here would recursively initialize that file and block startup.
+        let path = if path.is_null() {
+            sdl2::log::log("External storage unavailable, using app-private files");
+            SDL_AndroidGetInternalStoragePath()
+        } else {
+            path
+        };
         if path.is_null() {
-            log!("Couldn't get Android external storage path!");
-            panic!();
+            sdl2::log::log("Android supplied no writable application directory");
+            std::process::abort();
         }
         Cow::from(Path::new(std::ffi::CStr::from_ptr(path).to_str().unwrap()))
     }
