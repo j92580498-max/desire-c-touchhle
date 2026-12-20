@@ -56,7 +56,8 @@ pub struct OpenALContext {
 pub fn shared_device() -> Option<*mut ALCdevice> {
     use std::sync::atomic::{AtomicPtr, Ordering};
     static DEVICE: AtomicPtr<ALCdevice> = AtomicPtr::new(std::ptr::null_mut());
-    if !cfg!(all(target_os = "linux", feature = "cpu-native")) {
+    // KitKat also shares one OpenSL ES output between AudioQueue and guest AL.
+    if !cfg!(feature = "cpu-native") {
         return None;
     }
     let mut device = DEVICE.load(Ordering::Relaxed);
