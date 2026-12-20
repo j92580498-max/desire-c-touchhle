@@ -296,7 +296,12 @@ fn show_app_picker_gui(
     options: Options,
     apps: Result<Vec<AppInfo>, String>,
 ) -> Result<(PathBuf, Vec<String>), String> {
-    let icon = {
+    // Android displays the manifest icon. Avoid decoding and decorating
+    // the large desktop window icon on the single-core ARMv7 profile.
+    let icon = if cfg!(all(target_os = "android", feature = "cpu-native")) {
+        echo!("Picker starting with Android manifest icon");
+        None
+    } else {
         let bytes: &[u8] = match crate::branding() {
             "" => include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/res/icon.png")),
             "UNOFFICIAL" => include_bytes!(concat!(
@@ -315,7 +320,7 @@ fn show_app_picker_gui(
             /* four_corners: */ true,
             /* add_sheen: */ true,
         );
-        image
+        Some(image)
     };
     let environment = Environment::new_without_app(options, icon)?;
     Ok(environment.run_app_picker(|env| app_picker_inner(env, apps)))

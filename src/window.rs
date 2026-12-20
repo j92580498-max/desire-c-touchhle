@@ -310,7 +310,11 @@ impl Window {
         launch_image: Option<Image>,
         options: &Options,
     ) -> Window {
+        #[cfg(all(target_os = "android", feature = "cpu-native"))]
+        echo!("Initializing SDL");
         let sdl_ctx = sdl2::init().unwrap();
+        #[cfg(all(target_os = "android", feature = "cpu-native"))]
+        echo!("Opening SDL video");
         let video_ctx = sdl_ctx.video().unwrap();
 
         // The "hidapi" feature of rust-sdl2 is enabled so that sdl2::sensor
@@ -354,11 +358,15 @@ impl Window {
         let device_orientation = options.initial_orientation;
         let fullscreen = options.fullscreen || Self::fixed_portrait_panel();
 
+        #[cfg(all(target_os = "android", feature = "cpu-native"))]
+        echo!("Querying display and orientation");
         let mut window = if Self::rotatable_fullscreen() {
             // Without this, SDL will force fullscreen mode to be portrait.
             set_sdl2_orientation(device_orientation);
             let screen_size = video_ctx.display_bounds(0).unwrap().size();
             let (width, height) = rotate_fullscreen_size(device_orientation, screen_size);
+            #[cfg(all(target_os = "android", feature = "cpu-native"))]
+            echo!("Creating fullscreen SDL window {width}x{height}");
             let window = video_ctx
                 .window(title, width, height)
                 .fullscreen()
@@ -398,10 +406,14 @@ impl Window {
             window.set_icon(surface_from_image(&icon));
         }
 
+        #[cfg(all(target_os = "android", feature = "cpu-native"))]
+        echo!("Window ready, opening input devices");
         let event_pump = sdl_ctx.event_pump().unwrap();
 
         let controller_ctx = sdl_ctx.game_controller().unwrap();
 
+        #[cfg(all(target_os = "android", feature = "cpu-native"))]
+        echo!("Opening sensors");
         let sensor_ctx = sdl_ctx.sensor().unwrap();
         let mut accelerometer: Option<sdl2::sensor::Sensor> = None;
         if let Ok(num_sensors) = sensor_ctx.num_sensors() {
@@ -470,6 +482,8 @@ impl Window {
         // (see src/frameworks/core_animation/composition.rs). OpenGL ES is used
         // because SDL2 won't let us use more than one graphics API in the same
         // window, and we also need OpenGL ES for the app's own rendering.
+        #[cfg(all(target_os = "android", feature = "cpu-native"))]
+        echo!("Creating UI GLES context");
         let mut gl_ins = create_gles1_ctx_no_parent_stack(&mut window, options);
         {
             let gl_ctx = gl_ins.make_current(&mut window);

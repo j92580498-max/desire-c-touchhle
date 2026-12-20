@@ -780,7 +780,7 @@ impl Environment {
     /// cleaner than the alternative!
     pub fn new_without_app(
         options: options::Options,
-        icon: image::Image,
+        icon: Option<image::Image>,
     ) -> Result<Environment, String> {
         // Enforces a one (real) Environment limit. See `with_yielder` for
         // why this is needed.
@@ -807,7 +807,7 @@ impl Environment {
                 },
                 super::VERSION
             ),
-            Some(icon),
+            icon,
             launch_image,
             &options,
         )));
