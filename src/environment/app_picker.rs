@@ -75,6 +75,26 @@ pub fn app_picker(options: Options) -> Result<(PathBuf, Vec<String>), String> {
             })
     };
 
+    // Shared storage is for manual selection only. Never accept an
+    // auto-launch file from a directory writable by other applications.
+    #[cfg(all(target_os = "android", target_arch = "arm", feature = "cpu-native"))]
+    let apps = {
+        let shared = Path::new("/sdcard/touchHLE");
+        match enumerate_apps(shared) {
+            Ok(mut found) => {
+                echo!("Shared picker count={} in {}", found.len(), shared.display());
+                found.extend(apps.unwrap_or_default());
+                if found.is_empty() {
+                    Err("Add .ipa or .app games to /sdcard/touchHLE and reopen touchHLE.".into())
+                } else {
+                    found.sort_by_key(|app| app.display_name.to_uppercase());
+                    Ok(found)
+                }
+            }
+            Err(_) => apps,
+        }
+    };
+
     show_app_picker_gui(options, apps)
 }
 

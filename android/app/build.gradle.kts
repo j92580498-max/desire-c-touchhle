@@ -57,6 +57,7 @@ android {
         buildConfigField("int", "APP_ICON", join("R.drawable.icon", "_", branding.lowercase()))
         versionName = join(getTouchHLEVersionName(), " ", branding)
 
+        buildConfigField("boolean", "DESIRE_C", desireC.toString())
         minSdk = 21 // first version with AArch64
         targetSdk = 31
         externalNativeBuild {
@@ -108,6 +109,11 @@ android {
     }
 
     sourceSets {
+        if (desireC) {
+            for (variant in listOf("debug", "release")) {
+                getByName(variant).manifest.srcFile("src/desire/AndroidManifest.xml")
+            }
+        }
         getByName("main") {
             java.srcDir("${rootDir.parentFile}/vendor/SDL/android-project/app/src/main/java")
         }

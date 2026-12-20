@@ -158,6 +158,21 @@ jobs:
           mkdir Payload
           cp -r Green.app Payload/
           zip -qr Green.ipa Payload
+          # Verify first-launch creation before adb can create any folders.
+          adb shell "cd /sdcard/touchHLE && echo /sdcard/touchHLE" | grep '^/sdcard/touchHLE'
+          adb push Green.ipa /sdcard/touchHLE/Green.ipa
+          adb logcat -c
+          timeout 120 adb shell am start -W -n "$activity"
+          for attempt in {1..30}; do
+            adb logcat -d >shared.log
+            grep -F 'Shared picker count=1 in /sdcard/touchHLE' shared.log && break
+            sleep 2
+          done
+          grep -F 'Shared picker count=1 in /sdcard/touchHLE' shared.log
+          sleep 10
+          adb exec-out screencap -p >shared.png
+          adb shell am force-stop "$pkg"
+          adb shell rm /sdcard/touchHLE/Green.ipa
           echo Green.ipa >touchHLE_auto_launch.txt
           adb shell run-as "$pkg" mkdir -p files/touchHLE_apps
           for f in Green.ipa touchHLE_auto_launch.txt; do
