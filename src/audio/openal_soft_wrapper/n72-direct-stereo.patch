@@ -8,6 +8,21 @@
      device->Dry.Buffer = {};
      std::fill(std::begin(device->NumChannelsPerOrder), std::end(device->NumChannelsPerOrder), 0u);
      device->RealOut.RemixMap = {};
+@@ -3296,2 +3297,5 @@
+-        auto iter = std::copy(oldarray->begin(), oldarray->end(), newarray->begin());
+-        *iter = context.get();
++        auto iter = newarray->begin();
++        for(size_t i = 0; i < oldarray->size(); ++i)
++            *iter++ = oldarray->begin()[i];
++        *iter = context.get();
++        TRACE("Appended context to mixer\n");
+@@ -3313,2 +3317,6 @@
++        // Reserve for the game's context and the host audio queue together.
++        // This avoids reallocating the vector on the second open on KitKat.
++        if(ContextList.empty()) ContextList.reserve(4);
+         auto iter = std::lower_bound(ContextList.cbegin(), ContextList.cend(), context.get());
+         ContextList.emplace(iter, context.get());
++        TRACE("Registered context with mixer\n");
 --- a/alc/panning.cpp
 +++ b/alc/panning.cpp
 @@ -931,6 +931,45 @@ void InitUhjPanning(ALCdevice *device)
