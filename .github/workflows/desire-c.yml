@@ -136,14 +136,30 @@ jobs:
           adb shell getprop ro.product.cpu.abi | grep armeabi-v7a
           timeout 120 adb install desire.apk | grep Success
           pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
-          adb shell run-as "$pkg" mkdir -p files/Green.app
-          for f in Green Info.plist; do
-            adb push "Green.app/$f" "/data/local/tmp/$f"
-            adb shell "run-as $pkg sh -c 'cat /data/local/tmp/$f > files/Green.app/$f'"
-            adb exec-out run-as "$pkg" cat "files/Green.app/$f" | cmp - "Green.app/$f"
+          # Adapted from KlugKlugTG/HyperHLE-Reborn, MPL-2.0, see DESIRE-C.md.
+          # Start the picker, then restart with a single private launch request.
+          activity="$pkg/org.touchhle.android.MainActivity"
+          adb shell wm size
+          timeout 120 adb shell am start -W -n "$activity"
+          sleep 15
+          adb exec-out screencap -p >picker.png
+          adb logcat -d >picker.log
+          adb shell am force-stop "$pkg"
+          mkdir Payload
+          cp -r Green.app Payload/
+          zip -qr Green.ipa Payload
+          echo Green.ipa >touchHLE_auto_launch.txt
+          adb shell run-as "$pkg" mkdir -p files/touchHLE_apps
+          for f in Green.ipa touchHLE_auto_launch.txt; do
+            dest=files/$f
+            if [[ $f == Green.ipa ]]; then dest=files/touchHLE_apps/$f; fi
+            adb push "$f" "/data/local/tmp/$f"
+            adb shell "run-as $pkg sh -c 'cat /data/local/tmp/$f > $dest'"
+            adb exec-out run-as "$pkg" cat "$dest" | cmp - "$f"
           done
           adb logcat -c
-          timeout 120 adb shell am start -W -n "$pkg/org.touchhle.android.MainActivity"
+          timeout 120 adb shell am start -W -n "$activity"
+          adb exec-out screencap -p >launch.png
           timeout 180 bash -c 'until adb logcat -d | grep -F "App called exit(0)"; do sleep 3; done'
       - if: always()
         run: |
@@ -156,4 +172,4 @@ jobs:
           path: |
             *.log
             logcat.txt
-            screen.png
+            *.png

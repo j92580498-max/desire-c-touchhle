@@ -96,17 +96,28 @@ pub extern "C" fn SDL_main(
     #[cfg(all(target_arch = "arm", feature = "cpu-native"))]
     {
         args.push("--htc-desire-c".into());
-        // Only adb run-as or this app can write the private test directory.
-        // Never auto-run a guest placed on shared external storage.
+        // One-shot filename request inspired by HyperHLE-Reborn's picker
+        // (MPL-2.0, see DESIRE-C.md). Keep both request and native guest
+        // private, since older Android shared storage is writable by other apps.
         extern "C" {
             fn SDL_AndroidGetInternalStoragePath() -> *const std::ffi::c_char;
         }
         let dir = unsafe { SDL_AndroidGetInternalStoragePath() };
         if !dir.is_null() {
             let dir = unsafe { std::ffi::CStr::from_ptr(dir) }.to_string_lossy();
-            let test = PathBuf::from(dir.as_ref()).join("Green.app");
-            if test.join("Green").is_file() {
-                args.push(test.to_string_lossy().into_owned());
+            let root = PathBuf::from(dir.as_ref());
+            let request = root.join("touchHLE_auto_launch.txt");
+            if let Ok(name) = std::fs::read_to_string(&request) {
+                let name = name.trim();
+                if std::fs::remove_file(request).is_ok()
+                    && std::path::Path::new(name).file_name() == Some(std::ffi::OsStr::new(name))
+                    && (name.ends_with(".ipa") || name.ends_with(".app"))
+                {
+                    let guest = root.join(paths::APPS_DIR).join(name);
+                    if guest.exists() {
+                        args.push(guest.to_string_lossy().into_owned());
+                    }
+                }
             }
         }
     }
