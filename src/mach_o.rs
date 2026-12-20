@@ -350,6 +350,8 @@ impl MachO {
 
         let slide = slide_to_address;
 
+        #[cfg(all(feature = "cpu-native", target_os = "android"))]
+        let mut prefix_loaded = false;
         for MachCommand(command, _size) in commands {
             match command {
                 LoadCommand::Segment {
@@ -406,7 +408,7 @@ impl MachO {
                             vmsize
                         );
                         #[cfg(all(feature = "cpu-native", target_os = "android"))]
-                        let low_text = &*segname == "__TEXT" && vmaddr == 0x1000 && slide == 0
+                        let low_text = &*segname == "__TEXT" && vmaddr >= 0x1000 && slide == 0 && vmaddr == into_mem.null_segment_size()
                             && vmaddr < into_mem.native_base()
                             && initprot & VM_PROT_EXECUTE != 0 && initprot & VM_PROT_WRITE == 0;
                         #[cfg(not(all(feature = "cpu-native", target_os = "android")))]
@@ -422,6 +424,7 @@ impl MachO {
                                 .ok_or("Truncated low text")?;
                             into_mem.load_low_text(src, vmaddr.checked_add(vmsize)
                                 .ok_or("Invalid text size")?, code.addr as u32)?;
+                            prefix_loaded = true;
                         }
                         if !low_text {
                             #[cfg(feature = "cpu-native")]
@@ -431,6 +434,13 @@ impl MachO {
                             {
                                 return Err("Mach-O segment outside host native mapping");
                             }
+                            #[cfg(all(feature = "cpu-native", target_os = "android"))]
+                            if prefix_loaded && &*segname == "__DATA" {
+                                into_mem.alias_program_data(vmaddr, vmsize)?;
+                            } else {
+                                into_mem.reserve(vmaddr + slide, vmsize);
+                            }
+                            #[cfg(not(all(feature = "cpu-native", target_os = "android")))]
                             into_mem.reserve(vmaddr + slide, vmsize);
 
                             // If filesize is less than vmsize, the rest of the

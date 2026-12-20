@@ -382,24 +382,24 @@ impl Mem {
     {
         use crate::cpu::TEXT_OFFSET;
         let floor = self.arena_base;
-        if self.low_text.is_some() || self.null_segment_size != PAGE_SIZE ||
-            code < PAGE_SIZE || code >= floor || end <= floor || end > TEXT_OFFSET ||
-            end % PAGE_SIZE != 0 || src.len() > (end-PAGE_SIZE) as usize ||
-            src.len() < (floor-PAGE_SIZE) as usize {
+        let base = self.null_segment_size;
+        if self.low_text.is_some() || base < PAGE_SIZE || base >= floor ||
+            code < base || code >= floor || end <= floor || end > TEXT_OFFSET ||
+            end % PAGE_SIZE != 0 || src.len() > (end-base) as usize ||
+            src.len() < (floor-base) as usize {
             return Err("Unsupported low __TEXT layout");
         }
         self.vm_allocator.allocate(Some(floor), end-floor)
             .map_err(|_| "Overlap in native __TEXT")?;
         self.vm_allocator.allocate(Some(TEXT_OFFSET), end)
             .map_err(|_| "No free space for low __TEXT")?;
-        let split = (floor-PAGE_SIZE) as usize;
+        let split = (floor-base) as usize;
         self.bytes_at_mut(Ptr::from_bits(floor), (src.len()-split) as u32)
             .copy_from_slice(&src[split..]);
-        // PC-relative literal loads may reach up to one page past the split.
-        let copy = src.len().min(split + PAGE_SIZE as usize);
-        self.bytes_at_mut(Ptr::from_bits(TEXT_OFFSET+PAGE_SIZE), copy as u32)
-            .copy_from_slice(&src[..copy]);
-        crate::cpu::flush_icache(TEXT_OFFSET+PAGE_SIZE, floor-PAGE_SIZE);
+        // The full read-only section is needed for PC-relative constants.
+        self.bytes_at_mut(Ptr::from_bits(TEXT_OFFSET+base), src.len() as u32)
+            .copy_from_slice(src);
+        crate::cpu::flush_icache(TEXT_OFFSET+base, floor-base);
         // An instruction fetch beyond the prefix returns to the original
         // text via the native handler. Never modify the system mapping floor.
         if unsafe { libc::mprotect((TEXT_OFFSET+floor) as *mut _, (end-floor) as usize,
@@ -413,6 +413,43 @@ impl Mem {
 
     #[cfg(all(feature = "cpu-native", target_os = "android"))]
     pub(crate) fn low_text(&self) -> Option<(u32, u32)> { self.low_text }
+
+    // PC-relative loads from low code can target writable import slots.
+    // Both views must observe the same dyld bindings and mutable globals.
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    pub(crate) fn alias_program_data(&mut self, addr: u32, size: u32) -> Result<(), &'static str> {
+        use crate::cpu::TEXT_OFFSET;
+        use std::os::fd::AsRawFd;
+        if addr < self.arena_base || size == 0 || addr % PAGE_SIZE != 0 ||
+            size % PAGE_SIZE != 0 || addr.checked_add(size).is_none_or(|end| end > TEXT_OFFSET) {
+            return Err("Invalid program data range");
+        }
+        let views = [addr, addr + TEXT_OFFSET];
+        for view in views {
+            self.vm_allocator.allocate(Some(view), size)
+                .map_err(|_| "Program data overlaps another guest mapping")?;
+        }
+        let file = std::fs::OpenOptions::new().read(true).write(true).open("/dev/ashmem")
+            .map_err(|_| "Android shared memory unavailable")?;
+        // KitKat ARM32 linux/ashmem.h: _IOW(0x77, 3, size_t).
+        const SET_SIZE: libc::c_int = 0x40047703;
+        unsafe {
+            if libc::ioctl(file.as_raw_fd(), SET_SIZE, size) != 0 {
+                return Err("Could not size shared guest data");
+            }
+            // Both pages are exclusively owned by this Mem, inside the
+            // reserved arena and unused until this step of loading.
+            for view in views {
+                let ptr = libc::mmap(view as *mut _, size as usize,
+                    libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED,
+                    file.as_raw_fd(), 0);
+                if ptr == libc::MAP_FAILED {
+                    return Err("Could not map shared guest data");
+                }
+            }
+        }
+        Ok(())
+    }
 
     pub fn create_heap(&mut self, size: GuestUSize) -> HeapAllocator {
         HeapAllocator::new(&mut self.vm_allocator, size)
