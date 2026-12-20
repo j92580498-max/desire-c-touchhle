@@ -1,7 +1,11 @@
-name: Beacon on Android 4.4 ARM
+name: Beacon on Android 4 ARM
 on:
   workflow_dispatch:
     inputs:
+      ics:
+        description: Use stock 4.0.3 and link Beacon above the Android heap
+        type: boolean
+        default: false
       low_text:
         description: Exercise fixed-address code at 0x5000 on stock KitKat
         type: boolean
@@ -20,6 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - shell: bash
         env:
+          ICS_403: ${{ inputs.ics }}
           LOW_TEXT: ${{ inputs.low_text }}
         run: bash android/beacon/build.sh 2>&1 | tee guest.log
       - uses: actions/upload-artifact@v4
@@ -46,9 +51,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: |
-            /usr/local/lib/android/sdk/system-images/android-19/default/armeabi-v7a
+            /usr/local/lib/android/sdk/system-images/android-${{ inputs.ics && 15 || 19 }}/default/armeabi-v7a
             classic.zip
-          key: classic-arm-api19-v1
+            arm15.zip
+          key: classic-arm-${{ inputs.ics && 'api15-r1' || 'api19-v1' }}
       - name: Boot 32-bit ARM Android and verify guest readback
         shell: bash
         run: |
@@ -56,7 +62,8 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           sudo apt-get update -qq
           sudo apt-get install -y xvfb libgl1-mesa-dri libgles1 libgles2 libegl1 libncurses5 libpulse0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libglu1-mesa libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
-          image='system-images;android-19;default;armeabi-v7a'
+          api=${{ inputs.ics && 15 || 19 }}
+          image="system-images;android-$api;default;armeabi-v7a"
           "$sdk/sdkmanager" "$image" emulator platform-tools
           # Current QEMU2 launchers reject 32-bit ARM. Google SDK tools
           # 25.2.5 still ship the classic Goldfish emulator64-arm.
@@ -71,9 +78,18 @@ jobs:
           export LD_LIBRARY_PATH="$PWD/tools/lib64/qt/lib:$PWD/tools/lib64"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
+          gpu=on memory=768 partition=1024
+          if [[ "$api" == 15 ]]; then
+            gpu=off memory=512 partition=256
+            # The original ICS kernel needs the matching YAFFS2 data image.
+            test -s arm15.zip || curl -fLsS --retry 3 https://dl.google.com/android/repository/sysimg_armv7a-15_r01.zip -o arm15.zip
+            sys="$ANDROID_HOME/system-images/android-15/default/armeabi-v7a"
+            unzip -jo arm15.zip "*.img" "*kernel-qemu" "*build.prop" -d "$sys"
+            cp "$sys/userdata.img" "$HOME/.android/avd/desire.avd/userdata.img"
+          fi
           ldd tools/emulator64-arm
           "$ANDROID_HOME/emulator/mksdcard" 128M "$PWD/sdcard.img"
-          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu on -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
+          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu "$gpu" -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory "$memory" -partition-size "$partition" >boot.log 2>&1 &
           pid=$!
           unset LD_LIBRARY_PATH
           export ANDROID_SERIAL=emulator-5554
@@ -91,17 +107,18 @@ jobs:
             fi
             sleep 5
           done
-          adb shell getprop ro.build.version.sdk | grep -w 19
+          adb shell getprop ro.build.version.sdk | grep -w "$api"
           adb shell cat /proc/sys/vm/mmap_min_addr
           adb shell getprop ro.product.cpu.abi | grep armeabi-v7a
           timeout 120 adb install desire.apk | grep Success
           pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
           # Adapted from KlugKlugTG/HyperHLE-Reborn, MPL-2.0, see DESIRE-C.md.
-          # Start the picker, then restart with a single private launch request.
+          # Drive the shared picker with Android input events.
           activity="$pkg/org.touchhle.android.MainActivity"
           echo "pkg=$pkg" >> "$GITHUB_ENV"
-          adb shell wm size
-          adb shell mkdir -p /sdcard/touchHLE
+          adb shell getprop ro.build.version.release
+          if [[ "$api" == 15 ]]; then adb shell getprop ro.build.version.release |grep -F 4.0.3; fi
+          adb shell mkdir /sdcard/touchHLE
           adb push Beacon.ipa /sdcard/touchHLE/Beacon.ipa
           adb logcat -c
           timeout 120 adb shell am start -W -n "$activity"
@@ -109,18 +126,27 @@ jobs:
             adb shell screencap -p /sdcard/screen.png
             adb pull /sdcard/screen.png "$1"
           }
-          sleep 20
+          tap() {
+            if [[ "$api" == 19 ]]; then
+              adb shell input tap "$1" "$2"
+              return
+            fi
+            printf '%s\n' 'type= raw events' 'count= 1' 'speed= 1.0' 'start data >>' "Tap($1,$2,350)" >tap
+            adb push tap /data/local/tmp/tap
+            timeout 30 adb shell monkey -f /data/local/tmp/tap -v 1
+          }
+          sleep 30
           snap picker.png
-          adb shell input tap 46 55
-          sleep 20
+          tap 46 55
+          sleep 30
           snap board.png
-          adb shell input tap 68 157
+          tap 68 157
           sleep 5
           snap move1.png
-          adb shell input tap 160 249
+          tap 160 249
           sleep 5
           snap move2.png
-          adb shell input tap 252 341
+          tap 252 341
           sleep 5
           snap solved.png
           adb logcat -d >game.log

@@ -7,6 +7,14 @@ mkdir Beacon.app
 clang -target armv6-apple-ios3.0 -O1 -fno-objc-exceptions -fno-stack-protector -c android/beacon/main.m -o beacon.o
 clang -target armv6-apple-ios3.0 -c n72/mediatest/start.s -o start.o
 guard=0x10000
+if [[ ${ICS_403:-false} == true ]]; then
+  # The original emulator places Android's heap at 0xb000.
+  guard=0x4000000
+  if [[ ${LOW_TEXT:-false} == true ]]; then
+    echo 'Select either the low-text fixture or the 4.0.3 test.' >&2
+    exit 1
+  fi
+fi
 objects=(start.o beacon.o)
 if [[ ${LOW_TEXT:-false} == true ]]; then
   # Simulate a legacy fixed image. Keep the app code below the Android
