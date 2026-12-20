@@ -6,7 +6,7 @@ curl -fsSL --retry 3 https://github.com/touchHLE/common-3.0-sdk/releases/downloa
 mkdir Green.app
 clang -target armv6-apple-ios3.0 -fno-stack-protector -c android/smoke/green.m -o green.o
 clang -target armv6-apple-ios3.0 -c n72/mediatest/start.s -o start.o
-common-3.0.sdk/usr/bin/ld -arch armv6 -ios_version_min 3.0 -pagezero_size 0x10000 \
+common-3.0.sdk/usr/bin/ld -arch armv6 -ios_version_min 3.0 -pagezero_size 0x4000000 \
   -no_pie -undefined dynamic_lookup -o Green.app/Green start.o green.o
 file Green.app/Green | grep -i arm
 python3 - <<'PY'

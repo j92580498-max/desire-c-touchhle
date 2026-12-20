@@ -177,7 +177,7 @@ jobs:
           activity="$pkg/org.touchhle.android.MainActivity"
           echo "pkg=$pkg" >> "$GITHUB_ENV"
           timeout 120 adb shell am start -W -n "$activity"
-          sleep 15
+          sleep 22
           # KitKat adbd predates exec-out. Pull binary data via the sync service.
           snap() {
             adb shell screencap -p /sdcard/screen.png
@@ -201,7 +201,7 @@ jobs:
             sleep 2
           done
           grep -F 'Shared picker count=1 in /sdcard/touchHLE' shared.log
-          sleep 10
+          sleep 22
           snap shared.png
           adb logcat -c
           if [[ "$api" == 19 ]]; then
