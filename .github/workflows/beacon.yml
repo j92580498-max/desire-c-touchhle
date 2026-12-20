@@ -1,0 +1,133 @@
+name: Beacon on Android 4.4 ARM
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_run:
+        description: Successful ARMv7 APK run
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: bash android/beacon/build.sh 2>&1 | tee guest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guest
+          path: |
+            Beacon.ipa
+            guest.log
+  smoke:
+    needs: guest
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.artifact_run || github.run_id }}
+          name: desire-apk
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: guest
+      - uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/system-images/android-19/default/armeabi-v7a
+            classic.zip
+          key: classic-arm-api19-v1
+      - name: Boot 32-bit ARM Android and verify guest readback
+        shell: bash
+        run: |
+          exec > >(tee emulator.log) 2>&1
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb libgl1-mesa-dri libgles1 libgles2 libegl1 libncurses5 libpulse0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libglu1-mesa libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
+          image='system-images;android-19;default;armeabi-v7a'
+          "$sdk/sdkmanager" "$image" emulator platform-tools
+          # Current QEMU2 launchers reject 32-bit ARM. Google SDK tools
+          # 25.2.5 still ship the classic Goldfish emulator64-arm.
+          test -s classic.zip || curl -fLsS --retry 3 https://dl.google.com/android/repository/tools_r25.2.5-linux.zip -o classic.zip
+          unzip -q classic.zip 'tools/emulator64-arm' 'tools/lib64/*' 'tools/lib/*' 'tools/emulator64-crash-service'
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          adb start-server
+          Xvfb :99 -screen 0 800x600x24 >xvfb.log 2>&1 &
+          export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=softpipe
+          ls tools/lib64
+          export LD_LIBRARY_PATH="$PWD/tools/lib64/qt/lib:$PWD/tools/lib64"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
+          ldd tools/emulator64-arm
+          "$ANDROID_HOME/emulator/mksdcard" 128M "$PWD/sdcard.img"
+          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu on -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
+          pid=$!
+          unset LD_LIBRARY_PATH
+          export ANDROID_SERIAL=emulator-5554
+          echo ANDROID_SERIAL=$ANDROID_SERIAL >> "$GITHUB_ENV"
+          for i in {1..30}; do
+            kill -0 "$pid" || { tail -30 boot.log; exit 1; }
+            timeout 5 adb wait-for-device && break
+          done
+          adb devices
+          until timeout 12 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+            if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 480 )); then
+              adb devices
+              tail -80 boot.log
+              exit 1
+            fi
+            sleep 5
+          done
+          adb shell getprop ro.build.version.sdk | grep -w 19
+          adb shell cat /proc/sys/vm/mmap_min_addr
+          adb shell getprop ro.product.cpu.abi | grep armeabi-v7a
+          timeout 120 adb install desire.apk | grep Success
+          pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
+          # Adapted from KlugKlugTG/HyperHLE-Reborn, MPL-2.0, see DESIRE-C.md.
+          # Start the picker, then restart with a single private launch request.
+          activity="$pkg/org.touchhle.android.MainActivity"
+          echo "pkg=$pkg" >> "$GITHUB_ENV"
+          adb shell wm size
+          adb shell mkdir -p /sdcard/touchHLE
+          adb push Beacon.ipa /sdcard/touchHLE/Beacon.ipa
+          adb logcat -c
+          timeout 120 adb shell am start -W -n "$activity"
+          snap() {
+            adb shell screencap -p /sdcard/screen.png
+            adb pull /sdcard/screen.png "$1"
+          }
+          sleep 20
+          snap picker.png
+          adb shell input tap 46 55
+          sleep 20
+          snap board.png
+          adb shell input tap 68 157
+          sleep 5
+          snap move1.png
+          adb shell input tap 160 249
+          sleep 5
+          snap move2.png
+          adb shell input tap 252 341
+          sleep 5
+          snap solved.png
+          adb logcat -d >game.log
+          grep -F 'Beacon state 0 moves 3' game.log
+      - if: always()
+        run: |
+          timeout 15 adb logcat -d >logcat.txt || true
+          timeout 15 adb shell screencap -p /sdcard/screen.png && adb pull /sdcard/screen.png screen.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator
+          path: |
+            *.log
+            logcat.txt
+            *.png
