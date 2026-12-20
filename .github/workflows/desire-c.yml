@@ -120,13 +120,10 @@ jobs:
           tools/emulator64-arm -avd desire -gpu off -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
           pid=$!
           unset LD_LIBRARY_PATH
-          sleep 7
+          export ANDROID_SERIAL=emulator-5554
+          echo ANDROID_SERIAL=$ANDROID_SERIAL >> "$GITHUB_ENV"
+          timeout 150 adb wait-for-device
           adb devices
-          if ! adb devices | grep -q emulator-5554; then
-            adb connect 127.0.0.1:5555
-            export ANDROID_SERIAL=127.0.0.1:5555
-            echo ANDROID_SERIAL=$ANDROID_SERIAL >> "$GITHUB_ENV"
-          fi
           until timeout 12 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
             if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 480 )); then
               adb devices
