@@ -18,6 +18,7 @@ if [[ ${LOW_TEXT:-false} == true ]]; then
 fi
 common-3.0.sdk/usr/bin/ld -arch armv6 -ios_version_min 3.0 -pagezero_size "$guard" \
   -no_pie -undefined dynamic_lookup -o Beacon.app/Beacon "${objects[@]}"
+if [[ ${LOW_TEXT:-false} == true ]]; then python3 android/beacon/low_entry.py; fi
 file Beacon.app/Beacon | grep -i arm
 python3 - <<'PY'
 import plistlib

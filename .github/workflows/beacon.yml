@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       low_text:
-        description: Exercise fixed-address code at 0x1000 on stock KitKat
+        description: Exercise fixed-address code at 0x5000 on stock KitKat
         type: boolean
         default: false
       artifact_run:
