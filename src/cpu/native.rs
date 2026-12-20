@@ -629,7 +629,11 @@ mod signals {
 
     #[cfg(target_arch = "arm")]
     fn timer_signal() -> libc::c_int {
-        libc::SIGRTMIN() + 3
+        // KitKat Bionic only has a 32-bit sigset_t. Use a maskable timer signal.
+        #[cfg(target_os = "android")]
+        { libc::SIGVTALRM }
+        #[cfg(not(target_os = "android"))]
+        { libc::SIGRTMIN() + 3 }
     }
 
     #[cfg(target_arch = "arm")]

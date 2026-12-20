@@ -30,7 +30,52 @@ int __wrap_sigaddset(sigset_t *set, int sig) { return sigaddset(set, sig); }
 typedef void (*handler_t)(int);
 handler_t __wrap_signal(int sig, handler_t handler) { return signal(sig, handler); }
 float __wrap_strtof(const char *s, char **end) { return (float)strtod(s, end); }
-int __wrap___libc_current_sigrtmin(void) {
-    int (*current)(void) = (int (*)(void))dlsym(RTLD_DEFAULT, "__libc_current_sigrtmin");
-    return current ? current() : 32;
+
+// KitKat has no dl_iterate_phdr. Supply the original 32-bit ABI prefix
+// from file-backed ELF mappings for Rust backtraces on this platform.
+#include <elf.h>
+#include <stdio.h>
+#include <string.h>
+struct module_info {
+    Elf32_Addr bias;
+    const char *name;
+    const Elf32_Phdr *headers;
+    Elf32_Half count;
+};
+typedef int (*visitor)(struct module_info *, size_t, void *);
+int __wrap_dl_iterate_phdr(visitor visit, void *arg) {
+    int (*system_iterate)(visitor, void *) = dlsym(RTLD_DEFAULT, "dl_iterate_phdr");
+    if (system_iterate) return system_iterate(visit, arg);
+
+    FILE *maps = fopen("/proc/self/maps", "r");
+    if (!maps) return -1;
+    char line[1024], perms[5];
+    int result = 0;
+    while (fgets(line, sizeof line, maps)) {
+        unsigned base, end, offset;
+        int path = 0;
+        if (sscanf(line, "%x-%x %4s %x %*s %*s %n", &base, &end,
+                   perms, &offset, &path) != 4 || !path || line[path] != '/' ||
+            perms[0] != 'r' || offset || end <= base || end-base < sizeof(Elf32_Ehdr))
+            continue;
+        char *name = line + path;
+        name[strcspn(name, "\n")] = 0;
+        // Skip non-library mappings such as APKs, ashmem and device files.
+        if (!strstr(name, ".so") && strncmp(name, "/system/bin/", 12)) continue;
+        const Elf32_Ehdr *elf = (const Elf32_Ehdr *)base;
+        if (memcmp(elf->e_ident, ELFMAG, SELFMAG) ||
+            elf->e_ident[EI_CLASS] != ELFCLASS32 ||
+            elf->e_phentsize != sizeof(Elf32_Phdr) || elf->e_phoff > end-base ||
+            elf->e_phnum > (end-base-elf->e_phoff)/sizeof(Elf32_Phdr)) continue;
+        const Elf32_Phdr *ph = (const Elf32_Phdr *)(base + elf->e_phoff);
+        for (unsigned i = 0; i < elf->e_phnum; ++i) {
+            if (ph[i].p_type != PT_LOAD || ph[i].p_offset) continue;
+            struct module_info info = {base - ph[i].p_vaddr, name, ph, elf->e_phnum};
+            result = visit(&info, sizeof info, arg);
+            break;
+        }
+        if (result) break;
+    }
+    fclose(maps);
+    return result;
 }

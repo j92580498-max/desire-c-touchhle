@@ -157,7 +157,12 @@ jobs:
           adb shell wm size
           timeout 120 adb shell am start -W -n "$activity"
           sleep 15
-          adb exec-out screencap -p >picker.png
+          # KitKat adbd predates exec-out. Pull binary data via the sync service.
+          snap() {
+            adb shell screencap -p /sdcard/screen.png
+            adb pull /sdcard/screen.png "$1"
+          }
+          snap picker.png
           adb logcat -d >picker.log
           adb shell am force-stop "$pkg"
           mkdir Payload
@@ -175,21 +180,10 @@ jobs:
           done
           grep -F 'Shared picker count=1 in /sdcard/touchHLE' shared.log
           sleep 10
-          adb exec-out screencap -p >shared.png
-          adb shell am force-stop "$pkg"
-          adb shell rm /sdcard/touchHLE/Green.ipa
-          echo Green.ipa >touchHLE_auto_launch.txt
-          adb shell run-as "$pkg" mkdir -p files/touchHLE_apps
-          for f in Green.ipa touchHLE_auto_launch.txt; do
-            dest=files/$f
-            if [[ $f == Green.ipa ]]; then dest=files/touchHLE_apps/$f; fi
-            adb push "$f" "/data/local/tmp/$f"
-            adb shell "run-as $pkg sh -c 'cat /data/local/tmp/$f > $dest'"
-            adb exec-out run-as "$pkg" cat "$dest" | cmp - "$f"
-          done
+          snap shared.png
           adb logcat -c
-          timeout 120 adb shell am start -W -n "$activity"
-          adb exec-out screencap -p >launch.png
+          adb shell input tap 46 55
+          snap launch.png
           for attempt in {1..45}; do
             adb logcat -d >current.log
             grep -F "App called exit(0)" current.log && exit 0
@@ -200,12 +194,7 @@ jobs:
       - if: always()
         run: |
           timeout 15 adb logcat -d >logcat.txt || true
-          if [ -n "$pkg" ]; then
-            for file in native.log maps.log; do
-              timeout 10 adb exec-out run-as "$pkg" cat files/$file >"$file" || true
-            done
-          fi
-          timeout 15 adb exec-out screencap -p >screen.png || true
+          timeout 15 adb shell screencap -p /sdcard/screen.png && adb pull /sdcard/screen.png screen.png || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
