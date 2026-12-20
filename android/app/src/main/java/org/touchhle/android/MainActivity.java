@@ -16,6 +16,7 @@ import android.os.Environment;
 import android.widget.Toast;
 import java.io.File;
 import org.libsdl.app.SDLActivity;
+import javax.microedition.khronos.egl.*;
 
 /**
  * A wrapper class over SDLActivity
@@ -65,6 +66,51 @@ public class MainActivity extends SDLActivity {
             surface.getHolder().setFormat(android.graphics.PixelFormat.RGB_565);
         }
         return surface;
+    }
+
+    // ARMv7 only. Use Android's public SurfaceHolder EGL binding, avoiding
+    // the failing ANativeWindow_fromSurface path on the HTC firmware.
+    private static native int currentDrawSurface(int stage, int error);
+
+    public int createLegacySurface(int configId) {
+        EGL10 egl = (EGL10) EGLContext.getEGL();
+        // SDL already initialized the default display. Never terminate it here.
+        EGLDisplay display = egl.eglGetDisplay(EGL10.EGL_DEFAULT_DISPLAY);
+        EGLConfig[] configs = new EGLConfig[1];
+        int[] count = new int[1];
+        if (!egl.eglChooseConfig(display,
+                new int[]{EGL10.EGL_CONFIG_ID, configId, EGL10.EGL_NONE},
+                configs, 1, count) || count[0] == 0) {
+            return currentDrawSurface(1, egl.eglGetError());
+        }
+        android.view.SurfaceHolder holder = mSurface.getHolder();
+        if (!holder.getSurface().isValid()) return currentDrawSurface(2, 0);
+        currentDrawSurface(3, 0);
+        EGLSurface surface = egl.eglCreateWindowSurface(display, configs[0], holder, null);
+        if (surface == null || surface == EGL10.EGL_NO_SURFACE) {
+            return currentDrawSurface(4, egl.eglGetError());
+        }
+        // A short-lived ES1 context exposes the native handle via the public
+        // eglGetCurrentSurface API without relying on private Java fields.
+        EGLContext context = EGL10.EGL_NO_CONTEXT;
+        boolean bound = false;
+        int result = 0;
+        try {
+            context = egl.eglCreateContext(display, configs[0], EGL10.EGL_NO_CONTEXT, null);
+            if (context == null || context == EGL10.EGL_NO_CONTEXT)
+                return currentDrawSurface(5, egl.eglGetError());
+            bound = egl.eglMakeCurrent(display, surface, surface, context);
+            if (!bound) return currentDrawSurface(6, egl.eglGetError());
+            result = currentDrawSurface(7, 0);
+        } finally {
+            if (bound && !egl.eglMakeCurrent(display, EGL10.EGL_NO_SURFACE,
+                    EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT))
+                result = currentDrawSurface(8, egl.eglGetError());
+            if (context != null && context != EGL10.EGL_NO_CONTEXT)
+                egl.eglDestroyContext(display, context);
+            if (result == 0) egl.eglDestroySurface(display, surface);
+        }
+        return result;
     }
 
     @Override

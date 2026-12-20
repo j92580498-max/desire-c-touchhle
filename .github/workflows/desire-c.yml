@@ -175,7 +175,7 @@ jobs:
           pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
           adb shell getprop ro.build.version.release
           if [[ "$api" == 15 ]]; then
-            test "$pkg" = org.touchhle.android.s1egl.unofficial
+            test "$pkg" = org.touchhle.android.s1surface.unofficial
             adb shell pm path org.touchhle.android.unofficial | grep package:
           fi
           adb shell pm path "$pkg" | grep '^package:'

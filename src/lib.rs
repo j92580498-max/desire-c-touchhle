@@ -435,3 +435,21 @@ pub fn main<T: Iterator<Item = String>>(#[allow(unused_mut)] mut args: T) -> Res
     env.run();
     Ok(())
 }
+
+// The JNI return type is a 32-bit handle only on ARMv7.
+#[cfg(all(target_os = "android", target_arch = "arm", feature = "cpu-native"))]
+#[no_mangle]
+pub extern "system" fn Java_org_touchhle_android_MainActivity_currentDrawSurface(
+    _env: *mut std::ffi::c_void, _class: *mut std::ffi::c_void, stage: i32, error: i32,
+) -> i32 {
+    #[link(name = "EGL")]
+    extern "C" {
+        fn eglGetCurrentSurface(which: i32) -> *mut std::ffi::c_void;
+    }
+    echo!("Android EGL10 stage {stage}, error {error:#x}");
+    if stage == 7 {
+        unsafe { eglGetCurrentSurface(0x3059) as i32 } // EGL_DRAW
+    } else {
+        0
+    }
+}
