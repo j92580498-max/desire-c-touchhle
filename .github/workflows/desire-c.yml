@@ -117,7 +117,8 @@ jobs:
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
           ldd tools/emulator64-arm
-          tools/emulator64-arm -avd desire -gpu off -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
+          "$ANDROID_HOME/emulator/mksdcard" 128M "$PWD/sdcard.img"
+          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu off -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
           pid=$!
           unset LD_LIBRARY_PATH
           export ANDROID_SERIAL=emulator-5554
