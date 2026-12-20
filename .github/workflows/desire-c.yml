@@ -62,7 +62,7 @@ jobs:
           "$bin/llvm-nm" -nC target/armv7-linux-androideabi/release/libtouchHLE.so >symbols.log
           bt="$ANDROID_HOME/build-tools/35.0.0"
           "$bt/aapt" dump badging desire.apk | grep -E "sdkVersion|native-code|package:"
-          "$bt/apksigner" verify --verbose --min-sdk-version 15 desire.apk
+          "$bt/apksigner" verify --verbose --min-sdk-version 9 desire.apk
           unzip -l desire.apk | grep 'lib/armeabi-v7a/libtouchHLE.so'
       - uses: actions/upload-artifact@v4
         if: always()
@@ -186,7 +186,9 @@ jobs:
           sleep 10
           snap shared.png
           adb logcat -c
-          adb shell input tap 46 55
+          printf '%s\n' 'type= raw events' 'count= 1' 'speed= 1.0' 'start data >>' 'Tap(46,55,200)' >tap
+          adb push tap /data/local/tmp/tap
+          timeout 30 adb shell monkey -f /data/local/tmp/tap -v 1
           snap launch.png
           for attempt in {1..45}; do
             adb logcat -d >current.log

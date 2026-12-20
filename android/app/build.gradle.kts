@@ -58,7 +58,7 @@ android {
         versionName = join(getTouchHLEVersionName(), " ", branding)
 
         buildConfigField("boolean", "DESIRE_C", desireC.toString())
-        minSdk = if (desireC) 15 else 21
+        minSdk = if (desireC) 16 else 21
         targetSdk = 31
         externalNativeBuild {
             ndkBuild {
@@ -137,6 +137,12 @@ android {
         abortOnError = false
     }
     namespace = "org.touchhle.android"
+}
+
+// cargo-ndk derives the native sysroot from defaultConfig. NDK r23
+// starts at 16. Set the installation floor separately for ARMv7.
+if (desireC) {
+    androidComponents.beforeVariants { it.minSdk = 9 }
 }
 
 cargoNdk {
