@@ -30,6 +30,7 @@ jobs:
           path: |
             /usr/local/lib/android/sdk/system-images/android-15/default/armeabi-v7a
             classic.zip
+            arm15.zip
           key: classic-arm-api15-v1
       - name: Boot 32-bit ARM Android and verify guest readback
         shell: bash
@@ -53,9 +54,13 @@ jobs:
           export LD_LIBRARY_PATH="$PWD/tools/lib64/qt/lib:$PWD/tools/lib64"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
+          test -s arm15.zip || curl -fLsS --retry 3 https://dl.google.com/android/repository/sysimg_armv7a-15_r01.zip -o arm15.zip
+          sys="$ANDROID_HOME/system-images/android-15/default/armeabi-v7a"
+          unzip -jo arm15.zip "*.img" "*kernel-qemu" "*build.prop" -d "$sys"
+          cp "$sys/userdata.img" "$HOME/.android/avd/desire.avd/userdata.img"
           ldd tools/emulator64-arm
           "$ANDROID_HOME/emulator/mksdcard" 128M "$PWD/sdcard.img"
-          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu on -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
+          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu off -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 512 -partition-size 256 >boot.log 2>&1 &
           pid=$!
           unset LD_LIBRARY_PATH
           export ANDROID_SERIAL=emulator-5554
@@ -66,7 +71,7 @@ jobs:
           done
           adb devices
           until timeout 12 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
-            if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 480 )); then
+            if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 260 )); then
               adb devices
               tail -80 boot.log
               exit 1
@@ -81,7 +86,7 @@ jobs:
           adb shell ls /system/bin/monkey
           adb install desire.apk
           adb shell am start -W -n org.touchhle.android.unofficial/org.touchhle.android.MainActivity
-          sleep 12
+          sleep 7
           adb shell ps |grep touchhle
           pid=$(adb shell ps |awk '/org.touchhle.android/{print $2; exit}')
           adb shell cat /proc/$pid/maps >maps.log
