@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # cmake-rs otherwise passes "arm", which CMake's Android detection rejects.
 set(ANDROID_ABI armeabi-v7a)
-set(ANDROID_PLATFORM android-21)
+set(ANDROID_PLATFORM android-19)
 set(ANDROID_ARM_NEON OFF)
 set(ANDROID_STL c++_shared)
 set(ALSOFT_CPUEXT_NEON OFF CACHE BOOL "")

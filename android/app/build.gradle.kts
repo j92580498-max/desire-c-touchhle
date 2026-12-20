@@ -58,11 +58,11 @@ android {
         versionName = join(getTouchHLEVersionName(), " ", branding)
 
         buildConfigField("boolean", "DESIRE_C", desireC.toString())
-        minSdk = 21 // first version with AArch64
+        minSdk = if (desireC) 19 else 21
         targetSdk = 31
         externalNativeBuild {
             ndkBuild {
-                arguments("APP_PLATFORM=android-21")
+                arguments(if (desireC) "APP_PLATFORM=android-19" else "APP_PLATFORM=android-21")
                 // abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
                 // Only 'arm64-v8a' and 'x86_64' are supported by dynarmic
                 // and hence touchHLE. The 'x86_64' build works, but the main

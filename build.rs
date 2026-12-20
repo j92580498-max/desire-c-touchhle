@@ -17,6 +17,10 @@ pub fn main() {
     {
         rerun_if_changed(Path::new("src/cpu/bionic.c"));
         cc::Build::new().file("src/cpu/bionic.c").compile("bionic_cpu");
+        for name in ["sigemptyset", "sigaddset", "signal", "strtof", "__libc_current_sigrtmin"] {
+            println!("cargo:rustc-link-arg=-Wl,--wrap={name}");
+        }
+        println!("cargo:rustc-link-arg=-Wl,--hash-style=both");
     }
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let package_root = Path::new(env!("CARGO_MANIFEST_DIR"));
