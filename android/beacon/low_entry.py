@@ -18,16 +18,16 @@ for _ in range(count):
     cmd, size = unpack_from("<II", image, pos)
     if cmd == 1:
         name, addr, extent, offset, length = unpack_from("<16s4I", image, pos + 8)
-        if name.rstrip(b"\\0") == b"__TEXT":
+        if name.rstrip(b"\0") == b"__TEXT":
             assert offset == 0 and addr == 0x4000
             section = pos + 56
-            assert image[section:section+7] == b"__text\\0"
+            assert image[section:section+7] == b"__text\0"
             code, nbytes, filepos = unpack_from("<3I", image, section+32)
             assert code == addr + filepos and code >= 0x8000
             entry = addr + 4096
             assert 28+cmdsize <= 4096 and not any(image[4096:filepos])
             pack_into("<3I", image, section+32, entry, nbytes+code-entry, 4096)
-        if name.rstrip(b"\\0") == b"__DATA":
+        if name.rstrip(b"\0") == b"__DATA":
             data = addr
     if cmd == 5:  # LC_UNIXTHREAD, ARM_THREAD_STATE
         assert unpack_from("<II", image, pos+8) == (1, 17)
