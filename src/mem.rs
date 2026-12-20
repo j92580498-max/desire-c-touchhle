@@ -245,6 +245,8 @@ pub struct Mem {
     /// [crate::cpu::ARENA_END].
     #[cfg(feature = "cpu-native")]
     arena_base: VAddr,
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    low_text: Option<(u32, u32)>,
     /// Gate entries for guest-to-host calls (see [crate::cpu::native]).
     #[cfg(feature = "cpu-native")]
     native_gates: crate::cpu::Gates,
@@ -342,6 +344,8 @@ impl Mem {
             bytes,
             #[cfg(feature = "cpu-native")]
             arena_base,
+            #[cfg(all(feature = "cpu-native", target_os = "android"))]
+            low_text: None,
             #[cfg(feature = "cpu-native")]
             native_gates: Default::default(),
             null_segment_size: 0,
@@ -367,6 +371,48 @@ impl Mem {
     pub(crate) fn native_gates_mut(&mut self) -> &mut crate::cpu::Gates {
         &mut self.native_gates
     }
+
+    // Old fixed-address Mach-O files may put the header and the beginning
+    // of __text below Android's mapping floor. Keep all data, import stubs
+    // and the remainder of the program at their linked addresses. Reserve
+    // a separate range for the prefix and its PC-relative branch targets.
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    pub(crate) fn load_low_text(&mut self, src: &[u8], end: u32, code: u32)
+        -> Result<(), &'static str>
+    {
+        use crate::cpu::TEXT_OFFSET;
+        let floor = self.arena_base;
+        if self.low_text.is_some() || self.null_segment_size != PAGE_SIZE ||
+            code < PAGE_SIZE || code >= floor || end <= floor || end > TEXT_OFFSET ||
+            end % PAGE_SIZE != 0 || src.len() > (end-PAGE_SIZE) as usize ||
+            src.len() < (floor-PAGE_SIZE) as usize {
+            return Err("Unsupported low __TEXT layout");
+        }
+        self.vm_allocator.allocate(Some(floor), end-floor)
+            .map_err(|_| "Overlap in native __TEXT")?;
+        self.vm_allocator.allocate(Some(TEXT_OFFSET), end)
+            .map_err(|_| "No free space for low __TEXT")?;
+        let split = (floor-PAGE_SIZE) as usize;
+        self.bytes_at_mut(Ptr::from_bits(floor), (src.len()-split) as u32)
+            .copy_from_slice(&src[split..]);
+        // PC-relative literal loads may reach up to one page past the split.
+        let copy = src.len().min(split + PAGE_SIZE as usize);
+        self.bytes_at_mut(Ptr::from_bits(TEXT_OFFSET+PAGE_SIZE), copy as u32)
+            .copy_from_slice(&src[..copy]);
+        crate::cpu::flush_icache(TEXT_OFFSET+PAGE_SIZE, floor-PAGE_SIZE);
+        // An instruction fetch beyond the prefix returns to the original
+        // text via the native handler. Never modify the system mapping floor.
+        if unsafe { libc::mprotect((TEXT_OFFSET+floor) as *mut _, (end-floor) as usize,
+                                   libc::PROT_READ) } != 0 {
+            return Err("Could not set native text boundary");
+        }
+        self.low_text = Some((code, end));
+        log!("Native low text {code:#x}..{floor:#x} loaded at offset {TEXT_OFFSET:#x}");
+        Ok(())
+    }
+
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    pub(crate) fn low_text(&self) -> Option<(u32, u32)> { self.low_text }
 
     pub fn create_heap(&mut self, size: GuestUSize) -> HeapAllocator {
         HeapAllocator::new(&mut self.vm_allocator, size)
@@ -459,6 +505,11 @@ impl Mem {
                 unsafe { std::slice::from_raw_parts(addr as usize as *const u8, 0) }
             });
         }
+        #[cfg(target_os = "android")]
+        let addr = if self.low_text.is_some() && addr >= PAGE_SIZE && addr < self.arena_base {
+            if count > self.arena_base - addr { return None; }
+            addr + crate::cpu::TEXT_OFFSET
+        } else { addr };
         if addr < self.arena_base || addr as u64 + count as u64 > crate::cpu::ARENA_END as u64 {
             return None;
         }
@@ -474,6 +525,11 @@ impl Mem {
                 unsafe { std::slice::from_raw_parts_mut(addr as usize as *mut u8, 0) }
             });
         }
+        #[cfg(target_os = "android")]
+        let addr = if self.low_text.is_some() && addr >= PAGE_SIZE && addr < self.arena_base {
+            if count > self.arena_base - addr { return None; }
+            addr + crate::cpu::TEXT_OFFSET
+        } else { addr };
         if addr < self.arena_base || addr as u64 + count as u64 > crate::cpu::ARENA_END as u64 {
             return None;
         }

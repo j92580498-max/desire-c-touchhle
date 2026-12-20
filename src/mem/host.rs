@@ -117,7 +117,7 @@ pub(super) unsafe fn reserve_guest_arena() -> Result<crate::mem::VAddr, String> 
     // Older Android kernels ignore this Linux flag. Check the returned
     // address below, since MAP_FIXED would destroy overlapping VMAs.
     const MAP_FIXED_NOREPLACE: libc::c_int = 0x100000;
-    for base in [ARENA_BASE, ARENA_BASE_FALLBACK, 0x10000] {
+    for base in [ARENA_BASE, ARENA_BASE_FALLBACK, 0x8000, 0x10000] {
         let ptr = unsafe {
             mmap(
                 base as usize as *mut core::ffi::c_void,
@@ -132,7 +132,7 @@ pub(super) unsafe fn reserve_guest_arena() -> Result<crate::mem::VAddr, String> 
             if base != ARENA_BASE {
                 log!(
                     "Warning: guest memory starts at {:#x}, not {:#x} (kernel without \
-                     CONFIG_ARM_LOW_USER_MAPPINGS). Apps with code below {:#x} cannot load.",
+                     CONFIG_ARM_LOW_USER_MAPPINGS). Checking low executable pages below {:#x}.",
                     base,
                     ARENA_BASE,
                     base

@@ -405,28 +405,47 @@ impl MachO {
                             vmaddr + slide,
                             vmsize
                         );
-                        #[cfg(feature = "cpu-native")]
-                        if (vmaddr as u64 + slide as u64) < into_mem.native_base() as u64
-                            || vmaddr as u64 + slide as u64 + vmsize as u64
-                                > Mem::MAIN_THREAD_STACK_LOW_END as u64
-                        {
-                            return Err("Mach-O segment outside host native mapping");
+                        #[cfg(all(feature = "cpu-native", target_os = "android"))]
+                        let low_text = &*segname == "__TEXT" && vmaddr == 0x1000 && slide == 0
+                            && vmaddr < into_mem.native_base()
+                            && initprot & VM_PROT_EXECUTE != 0 && initprot & VM_PROT_WRITE == 0;
+                        #[cfg(not(all(feature = "cpu-native", target_os = "android")))]
+                        let low_text = false;
+                        #[cfg(all(feature = "cpu-native", target_os = "android"))]
+                        if low_text {
+                            let floor = into_mem.native_base() as u64;
+                            let code = sections.iter().find(|s| s.sectname == "__text"
+                                && (s.addr as u64) < floor && (s.addr as u64).saturating_add(s.size as u64) >= floor)
+                                .ok_or("Low pages contain more than guest code")?;
+                            let src = bytes.get(fileoff as usize..)
+                                .and_then(|tail| tail.get(..filesize as usize))
+                                .ok_or("Truncated low text")?;
+                            into_mem.load_low_text(src, vmaddr.checked_add(vmsize)
+                                .ok_or("Invalid text size")?, code.addr as u32)?;
                         }
-                        into_mem.reserve(vmaddr + slide, vmsize);
+                        if !low_text {
+                            #[cfg(feature = "cpu-native")]
+                            if (vmaddr as u64 + slide as u64) < into_mem.native_base() as u64
+                                || vmaddr as u64 + slide as u64 + vmsize as u64
+                                    > Mem::MAIN_THREAD_STACK_LOW_END as u64
+                            {
+                                return Err("Mach-O segment outside host native mapping");
+                            }
+                            into_mem.reserve(vmaddr + slide, vmsize);
 
-                        // If filesize is less than vmsize, the rest of the
-                        // segment should be filled with zeroes. We are assuming
-                        // the memory is already zeroed!
-                        if filesize > 0 {
-                            assert!(filesize <= vmsize);
+                            // If filesize is less than vmsize, the rest of the
+                            // segment should be filled with zeroes. We are assuming
+                            // the memory is already zeroed!
+                            if filesize > 0 {
+                                assert!(filesize <= vmsize);
 
-                            let src = &bytes[fileoff..][..filesize as usize];
-                            let dst =
-                                into_mem.bytes_at_mut(Ptr::from_bits(vmaddr + slide), filesize);
-                            dst.copy_from_slice(src);
+                                let src = &bytes[fileoff..][..filesize as usize];
+                                let dst =
+                                    into_mem.bytes_at_mut(Ptr::from_bits(vmaddr + slide), filesize);
+                                dst.copy_from_slice(src);
+                            }
                         }
                     }
-
                     all_sections.extend_from_slice(&sections);
                     segment_offsets.push(vmaddr);
                     last_segment_end = last_segment_end.max(vmaddr + vmsize + slide);

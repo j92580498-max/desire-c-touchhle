@@ -251,6 +251,15 @@ pub fn flush_icache(base: VAddr, size: GuestUSize) {
     let _ = (base, size);
 }
 
+// The native backend has one active guest. Publish the split only while
+// entering that guest, just like the thread's saved register context.
+#[cfg(target_os = "android")]
+pub const TEXT_OFFSET: u32 = 0x0100_0000;
+#[cfg(target_os = "android")]
+static TEXT_RANGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(target_os = "android")]
+static TEXT_END: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 pub struct Cpu {
     ctx: CpuContext,
     launch: [u32; 16],
@@ -368,6 +377,20 @@ impl Cpu {
             self.launch[Self::PC] |= 1;
         } else {
             self.launch[Self::PC] &= !3;
+        }
+        #[cfg(target_os = "android")]
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            if let Some((code, end)) = _mem.low_text() {
+                let floor = _mem.native_base();
+                TEXT_END.store(end, Relaxed);
+                TEXT_RANGE.store((floor << 12) | code, Relaxed);
+                if (code..floor).contains(&self.launch[Self::PC]) {
+                    self.launch[Self::PC] += TEXT_OFFSET;
+                }
+            } else {
+                TEXT_RANGE.store(0, Relaxed);
+            }
         }
         let res = unsafe { n72_enter_guest(&mut self.ctx, self.launch.as_ptr()) };
         unsafe {
@@ -760,6 +783,27 @@ mod signals {
                 prof::dump();
             }
         }
+        // Only redirect instruction fetches within the loaded program.
+        // Data faults, null accesses and host faults retain normal handling.
+        #[cfg(target_os = "android")]
+        if in_guest && sig == libc::SIGSEGV && pc == mc.fault_address as usize {
+            use super::{TEXT_RANGE, TEXT_END, TEXT_OFFSET};
+            use std::sync::atomic::Ordering::Relaxed;
+            let range = TEXT_RANGE.load(Relaxed);
+            let floor = (range >> 24) << 12;
+            let code = range & 0xffffff;
+            let addr = pc as u32;
+            if floor != 0 {
+                if (code..floor).contains(&addr) {
+                    mc.arm_pc = (addr + TEXT_OFFSET) as _;
+                    return;
+                }
+                if (TEXT_OFFSET+floor..TEXT_OFFSET+TEXT_END.load(Relaxed)).contains(&addr) {
+                    mc.arm_pc = (addr - TEXT_OFFSET) as _;
+                    return;
+                }
+            }
+        }
         let code = if sig == timer_signal() {
             std::ptr::addr_of_mut!(N72_SLICE_EXPIRED).write_volatile(1);
             if !in_guest {
@@ -806,7 +850,7 @@ mod signals {
             // ARM Linux reports a user BKPT (a prefetch abort) as SIGBUS, so
             // look at the instruction.
             let thumb = mc.arm_cpsr as u32 & Cpu::CPSR_THUMB != 0;
-            let is_bkpt = if thumb {
+            let is_bkpt = if sig == libc::SIGSEGV { false } else if thumb {
                 (*(pc as *const u16) & 0xff00) == 0xbe00
             } else {
                 (*(pc as *const u32) & 0x0ff0_00f0) == 0x0120_0070
