@@ -55,6 +55,8 @@ jobs:
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
           gradle -p android -PdesireC :app:assembleRelease
           cp android/app/build/outputs/apk/release/*.apk desire.apk
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$bin/llvm-nm" -nC target/armv7-linux-androideabi/release/libtouchHLE.so >symbols.log
           unzip -l desire.apk | grep 'lib/armeabi-v7a/libtouchHLE.so'
       - uses: actions/upload-artifact@v4
         if: always()
@@ -63,6 +65,7 @@ jobs:
           path: |
             desire.apk
             apk.log
+            symbols.log
   guest:
     runs-on: ubuntu-24.04
     steps:
@@ -139,6 +142,7 @@ jobs:
           # Adapted from KlugKlugTG/HyperHLE-Reborn, MPL-2.0, see DESIRE-C.md.
           # Start the picker, then restart with a single private launch request.
           activity="$pkg/org.touchhle.android.MainActivity"
+          echo "pkg=$pkg" >> "$GITHUB_ENV"
           adb shell wm size
           timeout 120 adb shell am start -W -n "$activity"
           sleep 15
@@ -160,10 +164,21 @@ jobs:
           adb logcat -c
           timeout 120 adb shell am start -W -n "$activity"
           adb exec-out screencap -p >launch.png
-          timeout 180 bash -c 'until adb logcat -d | grep -F "App called exit(0)"; do sleep 3; done'
+          for attempt in {1..45}; do
+            adb logcat -d >current.log
+            grep -F 'App called exit(0)' current.log && exit 0
+            if grep -Eq 'exited due to signal|Panic at|App called exit\(' current.log; then break; fi
+            sleep 3
+          done
+          exit 1
       - if: always()
         run: |
           timeout 15 adb logcat -d >logcat.txt || true
+          if [ -n "$pkg" ]; then
+            for file in native.log maps.log; do
+              timeout 10 adb exec-out run-as "$pkg" cat files/$file >"$file" || true
+            done
+          fi
           timeout 15 adb exec-out screencap -p >screen.png || true
       - uses: actions/upload-artifact@v4
         if: always()

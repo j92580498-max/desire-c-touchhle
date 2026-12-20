@@ -115,6 +115,15 @@ pub extern "C" fn SDL_main(
                 {
                     let guest = root.join(paths::APPS_DIR).join(name);
                     if guest.exists() {
+                        // Preserve the native signal handler's async-safe stderr
+                        // output for unattended runs. Android discards it otherwise.
+                        use std::os::fd::AsRawFd;
+                        if let Ok(file) = std::fs::File::create(root.join("native.log")) {
+                            unsafe { ::libc::dup2(file.as_raw_fd(), 2) };
+                            if let Ok(maps) = std::fs::read("/proc/self/maps") {
+                                let _ = std::fs::write(root.join("maps.log"), maps);
+                            }
+                        }
                         args.push(guest.to_string_lossy().into_owned());
                     }
                 }
