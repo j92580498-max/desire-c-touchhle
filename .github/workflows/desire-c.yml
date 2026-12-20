@@ -100,9 +100,9 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: |
-            /usr/local/lib/android/sdk/system-images/android-22/default/armeabi-v7a
+            /usr/local/lib/android/sdk/system-images/android-19/default/armeabi-v7a
             classic.zip
-          key: classic-arm-api22-v1
+          key: classic-arm-api19-v1
       - name: Boot 32-bit ARM Android and verify guest readback
         shell: bash
         run: |
@@ -110,7 +110,7 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           sudo apt-get update -qq
           sudo apt-get install -y xvfb libgl1-mesa-dri libgles1 libgles2 libegl1 libncurses5 libpulse0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libglu1-mesa libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
-          image='system-images;android-22;default;armeabi-v7a'
+          image='system-images;android-19;default;armeabi-v7a'
           "$sdk/sdkmanager" "$image" emulator platform-tools
           # Current QEMU2 launchers reject 32-bit ARM. Google SDK tools
           # 25.2.5 still ship the classic Goldfish emulator64-arm.
@@ -145,6 +145,8 @@ jobs:
             fi
             sleep 5
           done
+          adb shell getprop ro.build.version.sdk | grep -w 19
+          adb shell cat /proc/sys/vm/mmap_min_addr
           adb shell getprop ro.product.cpu.abi | grep armeabi-v7a
           timeout 120 adb install desire.apk | grep Success
           pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
@@ -190,7 +192,7 @@ jobs:
           adb exec-out screencap -p >launch.png
           for attempt in {1..45}; do
             adb logcat -d >current.log
-            grep -F 'App called exit(0)' current.log && exit 0
+            grep -F "App called exit(0)" current.log && exit 0
             if grep -Eq 'exited due to signal|Panic at|App called exit\(' current.log; then break; fi
             sleep 3
           done
