@@ -80,8 +80,8 @@ jobs:
           adb shell ls /system/bin/screencap
           adb shell ls /system/bin/monkey
           timeout 120 adb install desire.apk | tee install.log
-          adb shell pm path org.touchhle.android
-          adb shell am start -n org.touchhle.android/.MainActivity
+          adb shell pm path org.touchhle.android.unofficial
+          adb shell am start -n org.touchhle.android.unofficial/org.touchhle.android.MainActivity
           sleep 12
           adb logcat -d >android.log
           grep -E "Fatal|FATAL|AndroidRuntime|UnsatisfiedLink" android.log |tail -22 || true
@@ -93,6 +93,7 @@ jobs:
             LC_ALL=C comm -23 <(readelf -Ws "$f" |awk '$5=="GLOBAL" && $7=="UND"{print $8}' |cut -d@ -f1|LC_ALL=C sort -u) defs
           done
           grep Success install.log
+          adb shell pm path org.touchhle.android.unofficial |grep package:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
