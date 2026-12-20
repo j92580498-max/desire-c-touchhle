@@ -94,6 +94,7 @@
 
         <provider
             android:name="org.touchhle.android.DocumentsProvider"
+            android:enabled="@bool/enableDocumentsProvider"
             android:authorities="${applicationId}.provider"
             android:exported="true"
             android:grantUriPermissions="true"

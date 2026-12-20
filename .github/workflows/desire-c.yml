@@ -60,6 +60,9 @@ jobs:
           cp android/app/build/outputs/apk/release/*.apk desire.apk
           bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           "$bin/llvm-nm" -nC target/armv7-linux-androideabi/release/libtouchHLE.so >symbols.log
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          "$bt/aapt" dump badging desire.apk | grep -E "sdkVersion|native-code|package:"
+          "$bt/apksigner" verify --verbose --min-sdk-version 15 desire.apk
           unzip -l desire.apk | grep 'lib/armeabi-v7a/libtouchHLE.so'
       - uses: actions/upload-artifact@v4
         if: always()
@@ -100,9 +103,9 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: |
-            /usr/local/lib/android/sdk/system-images/android-19/default/armeabi-v7a
+            /usr/local/lib/android/sdk/system-images/android-15/default/armeabi-v7a
             classic.zip
-          key: classic-arm-api19-v1
+          key: classic-arm-api15-v1
       - name: Boot 32-bit ARM Android and verify guest readback
         shell: bash
         run: |
@@ -110,7 +113,7 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           sudo apt-get update -qq
           sudo apt-get install -y xvfb libgl1-mesa-dri libgles1 libgles2 libegl1 libncurses5 libpulse0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libglu1-mesa libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
-          image='system-images;android-19;default;armeabi-v7a'
+          image='system-images;android-15;default;armeabi-v7a'
           "$sdk/sdkmanager" "$image" emulator platform-tools
           # Current QEMU2 launchers reject 32-bit ARM. Google SDK tools
           # 25.2.5 still ship the classic Goldfish emulator64-arm.
@@ -145,16 +148,17 @@ jobs:
             fi
             sleep 5
           done
-          adb shell getprop ro.build.version.sdk | grep -w 19
-          adb shell cat /proc/sys/vm/mmap_min_addr
+          adb shell getprop ro.build.version.sdk | grep -w 15
+          adb shell cat /proc/sys/vm/mmap_min_addr || true
           adb shell getprop ro.product.cpu.abi | grep armeabi-v7a
-          timeout 120 adb install desire.apk | grep Success
+          timeout 120 adb install desire.apk | tee install.log
+          grep Success install.log
           pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
           # Adapted from KlugKlugTG/HyperHLE-Reborn, MPL-2.0, see DESIRE-C.md.
           # Start the picker, then restart with a single private launch request.
           activity="$pkg/org.touchhle.android.MainActivity"
           echo "pkg=$pkg" >> "$GITHUB_ENV"
-          adb shell wm size
+          adb shell getprop ro.build.version.release
           timeout 120 adb shell am start -W -n "$activity"
           sleep 15
           # KitKat adbd predates exec-out. Pull binary data via the sync service.
