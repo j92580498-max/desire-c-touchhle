@@ -2,3 +2,9 @@
 # the documentation for the touchHLE crate is intended to include private items
 # alas this isn't scoped to that crate!
 rustdocflags = ["--document-private-items"]
+
+[target.armv7-linux-androideabi]
+# This Rust target uses Thumb-2 despite its "arm" prefix. corosensei 0.3.2
+# misses thumb-mode on stable and enters stack_init_trampoline in ARM state
+# (SIGILL on Android 5.1). Its assembly needs .thumb_func and Thumb return PCs.
+rustflags = ["--cfg", "is_thumb", "--cfg", "has_thumb2"]
