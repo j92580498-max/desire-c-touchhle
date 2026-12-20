@@ -1,6 +1,6 @@
 > **HTC Desire C experimental port** · [Setup and game folder](DESIRE-C.md) · [Developer handoff](HANDOFF.md) · [APK builds](https://github.com/j92580498-max/desire-c-touchhle/actions/workflows/desire-c.yml)
 >
-> This branch adds native 32-bit ARM Android support. The experimental APK runs [Beacon, a playable iOS puzzle](DESIRE-C.md#play-beacon), on Android 4.4 (API 19). Early games requiring low addresses can still fail to load.
+> This branch adds native 32-bit ARM Android support. The experimental APK runs [Beacon, a playable iOS puzzle](DESIRE-C.md#play-beacon), on Android 4.4 (API 19). The [tested ARMv7 build](DESIRE-C.md#super-monkey-ball-10-on-a-test-device) also reached the first Monkey Island course on stock Android 4.4.2.
 
 # touchHLE: high-level emulator for early iOS apps
 
