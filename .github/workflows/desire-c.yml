@@ -106,7 +106,7 @@ jobs:
           exec > >(tee emulator.log) 2>&1
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           sudo apt-get update -qq
-          sudo apt-get install -y libncurses5 libpulse0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libglu1-mesa libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
+          sudo apt-get install -y xvfb libgl1-mesa-dri libgles1 libgles2 libegl1 libncurses5 libpulse0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libglu1-mesa libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
           image='system-images;android-22;default;armeabi-v7a'
           "$sdk/sdkmanager" "$image" emulator platform-tools
           # Current QEMU2 launchers reject 32-bit ARM. Google SDK tools
@@ -116,12 +116,15 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           adb start-server
+          Xvfb :99 -screen 0 800x600x24 >xvfb.log 2>&1 &
+          export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
+          ls tools/lib64
           export LD_LIBRARY_PATH="$PWD/tools/lib64/qt/lib:$PWD/tools/lib64:$PWD/tools/lib64/gles_mesa"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
           ldd tools/emulator64-arm
           "$ANDROID_HOME/emulator/mksdcard" 128M "$PWD/sdcard.img"
-          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu off -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
+          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu on -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
           pid=$!
           unset LD_LIBRARY_PATH
           export ANDROID_SERIAL=emulator-5554
