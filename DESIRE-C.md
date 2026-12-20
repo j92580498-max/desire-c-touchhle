@@ -1,6 +1,6 @@
 # HTC Desire C experiment
 
-The experimental ARMv7 APK targets Android 4.4 (API 19) or newer. Android 4.0–4.3 cannot install it. [Verified API 19 APK](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50608304582/artifacts/17358693735). Check the phone before downloading. A compatible OS would also need a working Adreno driver.
+The experimental ARMv7 APK targets Android 4.4 (API 19) or newer. Android 4.0–4.3 cannot install it. [Verified API 19 APK](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50611695591/artifacts/17360422410). Check the phone before downloading. A compatible OS would also need a working Adreno driver.
 
 ```
 adb shell getprop ro.build.version.sdk
@@ -13,6 +13,12 @@ adb shell cat /proc/cpuinfo
 On Android 4.4 through 10, open the Desire C build once. Allow storage access if prompted. Open the phone’s main shared storage and look for **touchHLE** beside **Download** and **Bluetooth**. Copy a trusted unencrypted `.ipa` file or an extracted `.app` directory directly into **touchHLE**. Close and reopen the emulator and tap the game in the picker. No ADB or extra subfolder is needed.
 
 The shared folder is `/sdcard/touchHLE`. It survives uninstall. Other apps may modify it on older Android, so only launch files you trust. Existing games in the app-specific folder still appear. Options and saves stay in their original locations. If permission was denied, enable storage in Android app settings and reopen. On Android 11 and later use the existing app-specific location. This build does not request all-files access.
+
+## Play Beacon
+
+[Download the guest artifact](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50630425205/artifacts/17367342764), extract Beacon.ipa and copy it to the shared touchHLE folder. Leave the IPA zipped. Open touchHLE and choose Beacon. Each tap switches a tile and its horizontal and vertical neighbors. Turn all the lights off, then tap any tile for the next of five puzzles.
+
+[The KitKat run](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50630425205) used the stock API 19 ARMv7 image and APK 0d9e247. The test taps the top-left, center and bottom-right tiles of puzzle one. The game itself reports state 0 after three moves. See board.png, move1.png, move2.png and solved.png in the [emulator artifact](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50630425205/artifacts/17368365237). The [Objective-C guest](android/beacon/main.m) uses UIKit and links at 0x10000 to fit the standard image.
 
 ## Install and check
 
@@ -57,6 +63,8 @@ The counters measure GLES imports per requested presentation, mean milliseconds 
 ## Super Monkey Ball 1.0 on a test device
 
 The existing profile for `com.ooi.supermonkeyball` selects landscape left and a 24-degree tilt offset. The fork also has compatibility code for its OpenAL calls, locale comparisons, fonts and repeated URL requests. On the stock Android 4.4 Goldfish image the picker found the game and the loader selected ARMv6. Loading then failed. The non-PIE executable requires __TEXT at 0x1000. The image sets a 0x8000 lower limit and the first successful mapping attempted by this APK was 0x10000. No gameplay was reached on the stock image. The game is excluded from the public repository, workflows and artifacts.
+
+A separate private test used the same Android 4.4.2 ARMv7 image with a custom Goldfish 3.4.67 kernel configured for a one-page (4096-byte) minimum mapping. With [APK 0da2e64](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50630273571/artifacts/17367089943), the supplied game reached the title, mode, character and world selection screens. The same APK failed on the standard image. The custom kernel was used only in an isolated virtual device. The APK cannot supply this kernel behavior to a phone. Software GLES and emulated touch input give no evidence of Adreno 200 performance or physical tilt control.
 
 On Android 4.4–10, copy a trusted compatible IPA you are entitled to use to `/sdcard/touchHLE/`. Keep the game out of CI. In touchHLE_options.txt add `com.ooi.supermonkeyball: --layer-stats`. Check the ARMv6 slice and GLES driver in logcat. Verify intro sound, menu text, tilt at rest, steering in both directions, and pause/resume. Record three counter lines from one level, then remove the option and compare input responsiveness. If the log shows a segment outside the native mapping, record its required base and the lowest mapping allowed by Android.
 

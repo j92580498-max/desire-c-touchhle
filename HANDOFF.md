@@ -6,6 +6,10 @@ Start on [desire-c](https://github.com/j92580498-max/desire-c-touchhle/tree/desi
 
 The self-written [Green](android/smoke/green.m) guest ran on [32-bit Android 4.4](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50608304582). It creates an EAGL ES1 context, clears an offscreen RGB565 target, checks the center pixel and exits. A blank launch screenshot is expected. The stock KitKat image rejected the low address required by Monkey Ball. Physical Adreno rendering and frame rates are unverified.
 
+[Beacon](android/beacon/main.m) ran from shared storage on stock API 19. [The test](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50630425205) checks a solved game after three taps. The IPA links at 0x10000. This also provides a reference for original low-memory games.
+
+Monkey Ball 1.0 reached World Select on Android 4.4.2 ARMv7 only with a specially configured Goldfish test kernel. The same APK failed on stock Goldfish before entering guest code. The executable has no PIE flag and its __TEXT starts at 0x1000. The KitKat guest libraries use compact slides in src/environment.rs. The direct stereo mix, shared OpenSL ES device and preallocation in n72-direct-stereo.patch let the game open its second context without a Bionic checked-copy abort. Keep checked-copy protections enabled. Preserve the existing credit and license for OpenAL Soft.
+
 ## Next tasks in order
 
 1. **Establish the device baseline.** Record the Android API level, ABI, CPU flags and available memory using the device guide. API 19 is the current minimum for ARMv7. Android 4.0–4.3 still need a separate compatibility audit, including DocumentsProvider and native imports. Test the experimental signal and ELF enumeration code on physical hardware before relying on it.
