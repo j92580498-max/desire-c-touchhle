@@ -245,6 +245,8 @@ pub struct Mem {
     /// [crate::cpu::ARENA_END].
     #[cfg(feature = "cpu-native")]
     arena_base: VAddr,
+    #[cfg(feature = "cpu-native")]
+    host_gap: Option<(VAddr, VAddr)>,
     #[cfg(all(feature = "cpu-native", target_os = "android"))]
     low_text: Option<(u32, u32)>,
     /// Gate entries for guest-to-host calls (see [crate::cpu::native]).
@@ -277,9 +279,14 @@ impl Drop for Mem {
         }
         #[cfg(feature = "cpu-native")]
         unsafe {
+            let mut start = self.arena_base;
+            if let Some((low, high)) = self.host_gap {
+                host::free_memory(start as *mut _, (low - start) as usize).unwrap();
+                start = high;
+            }
             crate::mem::host::free_memory(
-                self.arena_base as usize as *mut _,
-                (crate::cpu::ARENA_END - self.arena_base) as usize,
+                start as usize as *mut _,
+                (crate::cpu::ARENA_END - start) as usize,
             )
             .unwrap();
         }
@@ -334,7 +341,7 @@ impl Mem {
         };
 
         #[cfg(feature = "cpu-native")]
-        let arena_base = unsafe { crate::mem::host::reserve_guest_arena() }?;
+        let (arena_base, host_gap) = unsafe { crate::mem::host::reserve_guest_arena() }?;
 
         let vm_allocator = VMAllocator::new(0, Self::MAIN_THREAD_STACK_LOW_END);
 
@@ -344,6 +351,8 @@ impl Mem {
             bytes,
             #[cfg(feature = "cpu-native")]
             arena_base,
+            #[cfg(feature = "cpu-native")]
+            host_gap,
             #[cfg(all(feature = "cpu-native", target_os = "android"))]
             low_text: None,
             #[cfg(feature = "cpu-native")]
@@ -359,7 +368,18 @@ impl Mem {
         if arena_base > 0 {
             mem.vm_allocator.allocate(Some(0), arena_base).unwrap();
         }
+        #[cfg(feature = "cpu-native")]
+        if let Some((low, high)) = host_gap {
+            mem.vm_allocator.allocate(Some(low), high - low)
+                .map_err(|_| "Cannot exclude Android heap")?;
+        }
         Ok(mem)
+    }
+
+    #[cfg(feature = "cpu-native")]
+    #[inline]
+    pub(crate) fn overlaps_host(&self, addr: u32, count: u32) -> bool {
+        self.host_gap.is_some_and(|(low, high)| addr < high && addr.saturating_add(count) > low)
     }
 
     #[cfg(feature = "cpu-native")]
@@ -547,7 +567,7 @@ impl Mem {
             if count > self.arena_base - addr { return None; }
             addr + crate::cpu::TEXT_OFFSET
         } else { addr };
-        if addr < self.arena_base || addr as u64 + count as u64 > crate::cpu::ARENA_END as u64 {
+        if self.overlaps_host(addr, count) || addr < self.arena_base || addr as u64 + count as u64 > crate::cpu::ARENA_END as u64 {
             return None;
         }
         Some(unsafe { std::slice::from_raw_parts(addr as usize as *const u8, count as usize) })
@@ -567,7 +587,7 @@ impl Mem {
             if count > self.arena_base - addr { return None; }
             addr + crate::cpu::TEXT_OFFSET
         } else { addr };
-        if addr < self.arena_base || addr as u64 + count as u64 > crate::cpu::ARENA_END as u64 {
+        if self.overlaps_host(addr, count) || addr < self.arena_base || addr as u64 + count as u64 > crate::cpu::ARENA_END as u64 {
             return None;
         }
         Some(unsafe { std::slice::from_raw_parts_mut(addr as usize as *mut u8, count as usize) })
@@ -718,7 +738,7 @@ impl Mem {
         #[cfg(feature = "cpu-native")]
         let guest_addr = {
             let addr = host_ptr as usize;
-            assert!(addr >= self.arena_base as usize && addr < crate::cpu::ARENA_END as usize);
+            assert!(!self.overlaps_host(addr as u32, 1) && addr >= self.arena_base as usize && addr < crate::cpu::ARENA_END as usize);
             addr
         };
         Ptr::from_bits(u32::try_from(guest_addr).unwrap())

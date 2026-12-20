@@ -107,7 +107,7 @@ pub(super) unsafe fn free_memory(
 /// without it ARM Linux refuses anything below 0x2000, and then apps whose
 /// code starts below 0x2000 cannot run.
 #[cfg(feature = "cpu-native")]
-pub(super) unsafe fn reserve_guest_arena() -> Result<crate::mem::VAddr, String> {
+pub(super) unsafe fn reserve_guest_arena() -> Result<(u32, Option<(u32, u32)>), String> {
     use crate::cpu::{ARENA_BASE, ARENA_BASE_FALLBACK, ARENA_END};
     use libc::{
         mmap, MAP_ANONYMOUS, MAP_FAILED, MAP_NORESERVE, MAP_PRIVATE,
@@ -138,11 +138,42 @@ pub(super) unsafe fn reserve_guest_arena() -> Result<crate::mem::VAddr, String> 
                     base
                 );
             }
-            return Ok(base);
+            return Ok((base, None));
         }
         if ptr != MAP_FAILED {
             // An old kernel that ignores MAP_FIXED_NOREPLACE put it elsewhere.
             unsafe { libc::munmap(ptr, (ARENA_END - base) as usize) };
+        }
+    }
+    // Non-PIE Android app_process occupies 0x8000 and places its brk
+    // heap inside the guest range. Leave room for brk growth. Treat maps
+    // as a hint only and verify both mmap results even on old kernels.
+    #[cfg(target_os = "android")]
+    {
+        let base = 0x10000;
+        let high = crate::cpu::TEXT_OFFSET;
+        let maps = std::fs::read_to_string("/proc/self/maps").map_err(|e| e.to_string())?;
+        let low_end = maps.lines()
+            .filter_map(|line| u32::from_str_radix(line.split_once('-')?.0, 16).ok())
+            .filter(|&start| start >= base && start < high)
+            .min().unwrap_or(high);
+        let reserve = |start: u32, end: u32| {
+            let size = (end - start) as usize;
+            let ptr = unsafe {
+                mmap(start as usize as *mut _, size, PROT_READ | PROT_WRITE | PROT_EXEC,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0)
+            };
+            if ptr == MAP_FAILED { return false; }
+            if ptr as usize == start as usize { return true; }
+            unsafe { libc::munmap(ptr, size); }
+            false
+        };
+        if low_end > base && low_end < high && reserve(base, low_end) {
+            if reserve(high, ARENA_END) {
+                log!("Native guest memory excludes Android heap {low_end:#x}..{high:#x}");
+                return Ok((base, Some((low_end, high))));
+            }
+            unsafe { libc::munmap(base as *mut _, (low_end-base) as usize); }
         }
     }
     Err(format!(

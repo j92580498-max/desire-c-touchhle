@@ -254,7 +254,7 @@ pub fn flush_icache(base: VAddr, size: GuestUSize) {
 // The native backend has one active guest. Publish the split only while
 // entering that guest, just like the thread's saved register context.
 #[cfg(target_os = "android")]
-pub const TEXT_OFFSET: u32 = 0x0100_0000;
+pub const TEXT_OFFSET: u32 = 0x0400_0000;
 #[cfg(target_os = "android")]
 static TEXT_RANGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 #[cfg(target_os = "android")]

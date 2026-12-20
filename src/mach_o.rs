@@ -431,6 +431,7 @@ impl MachO {
                             if (vmaddr as u64 + slide as u64) < into_mem.native_base() as u64
                                 || vmaddr as u64 + slide as u64 + vmsize as u64
                                     > Mem::MAIN_THREAD_STACK_LOW_END as u64
+                                || into_mem.overlaps_host(vmaddr + slide, vmsize)
                             {
                                 return Err("Mach-O segment outside host native mapping");
                             }
