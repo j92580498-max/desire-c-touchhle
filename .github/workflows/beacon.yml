@@ -56,10 +56,11 @@ jobs:
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
           test -s arm15.zip || curl -fLsS --retry 3 https://dl.google.com/android/repository/sysimg_armv7a-15_r01.zip -o arm15.zip
           unzip -l arm15.zip |head -20
-          unzip -jo arm15.zip '*/system.img' -d "$ANDROID_HOME/system-images/android-15/default/armeabi-v7a"
+          unzip -jo arm15.zip "*.img" "*kernel-qemu" -d "$ANDROID_HOME/system-images/android-15/default/armeabi-v7a"
+          strings "$ANDROID_HOME/system-images/android-15/default/armeabi-v7a/system.img" |grep "^ro.build.version.release=" || true
           ldd tools/emulator64-arm
           "$ANDROID_HOME/emulator/mksdcard" 128M "$PWD/sdcard.img"
-          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu on -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
+          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu off -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
           pid=$!
           unset LD_LIBRARY_PATH
           export ANDROID_SERIAL=emulator-5554
