@@ -6,7 +6,7 @@ curl -fsSL --retry 3 https://github.com/touchHLE/common-3.0-sdk/releases/downloa
 mkdir Beacon.app
 clang -target armv6-apple-ios3.0 -O1 -fno-objc-exceptions -fno-stack-protector -c android/beacon/main.m -o beacon.o
 clang -target armv6-apple-ios3.0 -c n72/mediatest/start.s -o start.o
-guard=0x10000
+guard=0x4000000
 objects=(start.o beacon.o)
 if [[ ${LOW_TEXT:-false} == true ]]; then
   # Simulate a legacy fixed image. Keep the app code below the Android
