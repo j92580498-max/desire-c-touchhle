@@ -105,6 +105,13 @@ jobs:
         with:
           github-token: ${{ github.token }}
           name: guest
+      - uses: actions/download-artifact@v4
+        if: matrix.api == 15
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50666791697
+          name: desire-apk
+          path: previous
       - uses: actions/cache@v4
         with:
           path: |
@@ -159,10 +166,18 @@ jobs:
           adb shell getprop ro.build.version.sdk | grep -w "$api"
           adb shell cat /proc/sys/vm/mmap_min_addr || true
           adb shell getprop ro.product.cpu.abi | grep armeabi-v7a
+          if [[ "$api" == 15 ]]; then
+            timeout 120 adb install previous/desire.apk | grep Success
+            adb shell pm path org.touchhle.android.unofficial | grep package:
+          fi
           timeout 120 adb install desire.apk | tee install.log
           grep Success install.log
           pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
           adb shell getprop ro.build.version.release
+          if [[ "$api" == 15 ]]; then
+            test "$pkg" = org.touchhle.android.s1.unofficial
+            adb shell pm path org.touchhle.android.unofficial | grep package:
+          fi
           adb shell pm path "$pkg" | grep '^package:'
           # Gingerbread has no View.OnSystemUiVisibilityChangeListener.
           # Only the Gingerbread installation is covered by this job.
