@@ -110,18 +110,7 @@ jobs:
           adb shell getprop ro.build.version.sdk | grep -w "$api"
           adb shell cat /proc/sys/vm/mmap_min_addr
           adb shell getprop ro.product.cpu.abi | grep armeabi-v7a
-          timeout 120 adb install desire.apk | grep Success
           pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
-          # Adapted from KlugKlugTG/HyperHLE-Reborn, MPL-2.0, see DESIRE-C.md.
-          # Drive the shared picker with Android input events.
-          activity="$pkg/org.touchhle.android.MainActivity"
-          echo "pkg=$pkg" >> "$GITHUB_ENV"
-          adb shell getprop ro.build.version.release
-          if [[ "$api" == 15 ]]; then adb shell getprop ro.build.version.release |grep -F 4.0.3; fi
-          adb shell mkdir /sdcard/touchHLE
-          adb push Beacon.ipa /sdcard/touchHLE/Beacon.ipa
-          adb logcat -c
-          timeout 120 adb shell am start -W -n "$activity"
           snap() {
             adb shell screencap -p /sdcard/screen.png
             adb pull /sdcard/screen.png "$1"
@@ -135,6 +124,35 @@ jobs:
             adb push tap /data/local/tmp/tap
             timeout 30 adb shell monkey -f /data/local/tmp/tap -v 1
           }
+          # Use the ICS package installer on a shared-storage file. ADB's
+          # package manager alone does not exercise this parsing path.
+          if [[ "$api" == 15 ]]; then
+            adb shell getprop ro.build.version.release | grep -F 4.0.3
+            adb shell mkdir /sdcard/Download
+            adb push desire.apk /sdcard/Download/S1.apk
+            adb shell am start -W -a android.intent.action.VIEW -t application/vnd.android.package-archive -d file:///sdcard/Download/S1.apk
+            sleep 10
+            snap installer.png
+            adb logcat -d >installer.log
+            tap 245 450
+            sleep 20
+            snap installed.png
+            adb logcat -d >package.log
+            adb shell input keyevent 4
+          fi
+          if ! adb shell pm path "$pkg" |grep '^package:'; then
+            timeout 120 adb install desire.apk | grep Success
+          fi
+          # Adapted from KlugKlugTG/HyperHLE-Reborn, MPL-2.0, see DESIRE-C.md.
+          # Drive the shared picker with Android input events.
+          activity="$pkg/org.touchhle.android.MainActivity"
+          echo "pkg=$pkg" >> "$GITHUB_ENV"
+          adb shell getprop ro.build.version.release
+          if [[ "$api" == 15 ]]; then adb shell getprop ro.build.version.release |grep -F 4.0.3; fi
+          adb shell mkdir /sdcard/touchHLE
+          adb push Beacon.ipa /sdcard/touchHLE/Beacon.ipa
+          adb logcat -c
+          timeout 120 adb shell am start -W -n "$activity"
           sleep 30
           snap picker.png
           tap 46 55
