@@ -481,7 +481,16 @@ impl Environment {
                 // TODO: implement some kind of ASLR instead of hardcoding
                 assert!(dylib_path.as_str().starts_with("/usr/lib/"));
                 let name = dylib_path.file_name().unwrap();
+                // Only the two relocatable libraries take a slide. Their
+                // historical 0x3... addresses are outside a 256 MiB arena.
+                // Leave fixed-address libraries and the app executable alone.
+                #[cfg(feature = "cpu-native")]
+                let compact = crate::cpu::ARENA_END == 0x1000_0000;
+                #[cfg(not(feature = "cpu-native"))]
+                let compact = false;
                 let dylib_slide = match name {
+                    "libstdc++.6.dylib" | "libstdc++.6.0.9.dylib" if compact => 0x0c00_0000,
+                    "libgcc_s.1.dylib" if compact => 0x0b00_0000,
                     "libstdc++.6.dylib" | "libstdc++.6.0.9.dylib" => 0x3748a000,
                     "libgcc_s.1.dylib" => 0x30000000,
                     "libz.1.dylib" | "libz.1.2.3.dylib" | "libz.dylib" | "libz.1.1.3.dylib" => {
