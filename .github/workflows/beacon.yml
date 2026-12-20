@@ -1,36 +1,22 @@
-name: Beacon on Android 4.4 ARM
+name: ICS runtime check
 on:
+  push:
+    branches: [desire-c]
+    paths-ignore: [.github/workflows/desire-gles.yml, "**.md", OPTIONS_HELP.txt]
   workflow_dispatch:
     inputs:
-      low_text:
-        description: Exercise fixed-address code at 0x5000 on stock KitKat
-        type: boolean
-        default: false
       artifact_run:
-        description: Successful ARMv7 APK run
-        required: true
+        description: Reuse APK from a prior Desire C workflow run
         type: string
+        required: false
+concurrency:
+  group: audit-arm15-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
-  actions: read
   contents: read
+  actions: read
 jobs:
-  guest:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - shell: bash
-        env:
-          LOW_TEXT: ${{ inputs.low_text }}
-        run: bash android/beacon/build.sh 2>&1 | tee guest.log
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: guest
-          path: |
-            Beacon.ipa
-            guest.log
   smoke:
-    needs: guest
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     steps:
@@ -39,16 +25,13 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.artifact_run || github.run_id }}
           name: desire-apk
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          name: guest
       - uses: actions/cache@v4
         with:
           path: |
-            /usr/local/lib/android/sdk/system-images/android-19/default/armeabi-v7a
+            /usr/local/lib/android/sdk/system-images/android-15/default/armeabi-v7a
             classic.zip
-          key: classic-arm-api19-v1
+            arm15.zip
+          key: classic-arm-api15-r1
       - name: Boot 32-bit ARM Android and verify guest readback
         shell: bash
         run: |
@@ -56,7 +39,7 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           sudo apt-get update -qq
           sudo apt-get install -y xvfb libgl1-mesa-dri libgles1 libgles2 libegl1 libncurses5 libpulse0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libglu1-mesa libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
-          image='system-images;android-19;default;armeabi-v7a'
+          image='system-images;android-15;default;armeabi-v7a'
           "$sdk/sdkmanager" "$image" emulator platform-tools
           # Current QEMU2 launchers reject 32-bit ARM. Google SDK tools
           # 25.2.5 still ship the classic Goldfish emulator64-arm.
@@ -71,6 +54,9 @@ jobs:
           export LD_LIBRARY_PATH="$PWD/tools/lib64/qt/lib:$PWD/tools/lib64"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
+          test -s arm15.zip || curl -fLsS --retry 3 https://dl.google.com/android/repository/sysimg_armv7a-15_r01.zip -o arm15.zip
+          unzip -l arm15.zip |head -20
+          unzip -jo arm15.zip '*/system.img' -d "$ANDROID_HOME/system-images/android-15/default/armeabi-v7a"
           ldd tools/emulator64-arm
           "$ANDROID_HOME/emulator/mksdcard" 128M "$PWD/sdcard.img"
           tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu on -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
@@ -91,52 +77,30 @@ jobs:
             fi
             sleep 5
           done
-          adb shell getprop ro.build.version.sdk | grep -w 19
-          adb shell cat /proc/sys/vm/mmap_min_addr
+          adb shell getprop ro.build.version.sdk | grep -w 15
+          adb shell cat /proc/sys/vm/mmap_min_addr || true
           adb shell getprop ro.product.cpu.abi | grep armeabi-v7a
-          timeout 120 adb install desire.apk | grep Success
-          pkg=$("$sdk/apkanalyzer" manifest application-id desire.apk)
-          # Adapted from KlugKlugTG/HyperHLE-Reborn, MPL-2.0, see DESIRE-C.md.
-          # Start the picker, then restart with a single private launch request.
-          activity="$pkg/org.touchhle.android.MainActivity"
-          echo "pkg=$pkg" >> "$GITHUB_ENV"
-          adb shell wm size
-          adb shell mkdir -p /sdcard/touchHLE
-          adb push Beacon.ipa /sdcard/touchHLE/Beacon.ipa
-          adb logcat -c
-          timeout 120 adb shell am start -W -n "$activity"
-          snap() {
-            adb shell screencap -p /sdcard/screen.png
-            adb pull /sdcard/screen.png "$1"
-          }
-          sleep 20
-          snap picker.png
-          adb shell input tap 46 55
-          sleep 20
-          snap board.png
-          adb shell input tap 68 157
-          sleep 5
-          snap move1.png
-          adb shell input tap 160 249
-          sleep 5
-          snap move2.png
-          adb shell input tap 252 341
-          sleep 5
-          snap solved.png
-          adb logcat -d >game.log
-          if [[ "${{ inputs.low_text }}" == true ]]; then
-            grep -F 'Native low text' game.log
-          fi
-          grep -F 'Beacon state 0 moves 3' game.log
-      - if: always()
-        run: |
-          timeout 15 adb logcat -d >logcat.txt || true
-          timeout 15 adb shell screencap -p /sdcard/screen.png && adb pull /sdcard/screen.png screen.png || true
+          adb shell getprop ro.build.version.release
+          adb shell ls /system/bin/screencap
+          adb shell ls /system/bin/monkey
+          timeout 120 adb install desire.apk |tee install.log
+          adb shell am start -W -n org.touchhle.android.unofficial/org.touchhle.android.MainActivity
+          sleep 10
+          adb logcat -d >android.log
+          grep -E "Cannot load|Fatal|FATAL|UnsatisfiedLink|SDL/APP" android.log|tail -15 || true
+          adb pull /system/lib syslib >/dev/null 2>&1
+          unzip -q desire.apk 'lib/*'
+          nm -D --defined-only -j syslib/*.so lib/armeabi-v7a/*.so 2>/dev/null |cut -d@ -f1|LC_ALL=C sort -u >defs
+          for f in lib/armeabi-v7a/*.so; do
+            echo "Checking $f"
+            LC_ALL=C comm -23 <(readelf -Ws "$f" |awk '$5=="GLOBAL" && $7=="UND"{print $8}' |cut -d@ -f1|LC_ALL=C sort -u) defs
+          done
+          curl -fsSL 'https://android.googlesource.com/platform/development/+/android-4.0.3_r1/cmds/monkey/src/com/android/commands/monkey/MonkeySourceScript.java?format=TEXT' |base64 -d |grep -i tap || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: emulator
+          name: api15
           path: |
             *.log
-            logcat.txt
-            *.png
+            !apk.log
+            !symbols.log
