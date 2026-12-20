@@ -90,7 +90,10 @@ fn main() {
         let n72 = os.eq_ignore_ascii_case("linux")
             && env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "arm");
         println!("cargo:rerun-if-changed=n72-direct-stereo.patch");
-        let openal_src = if n72 {
+        // KitKat aborted during full stereo decoder setup. The existing n72
+        // mix sends plain stereo directly to OpenSL ES on the ARMv7 build.
+        let kitkat = os == "android" && env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "arm");
+        let openal_src = if n72 || kitkat {
             stage_n72_openal_src(
                 package_root,
                 &workspace_root.join("vendor/openal-soft"),
