@@ -56,11 +56,11 @@ jobs:
           echo no | "$sdk/avdmanager" create avd -n desire -k "$image"
           test -s arm15.zip || curl -fLsS --retry 3 https://dl.google.com/android/repository/sysimg_armv7a-15_r01.zip -o arm15.zip
           unzip -l arm15.zip |head -20
-          unzip -jo arm15.zip "*.img" "*kernel-qemu" -d "$ANDROID_HOME/system-images/android-15/default/armeabi-v7a"
+          unzip -jo arm15.zip "*.img" "*kernel-qemu" "*build.prop" -d "$ANDROID_HOME/system-images/android-15/default/armeabi-v7a"
           strings "$ANDROID_HOME/system-images/android-15/default/armeabi-v7a/system.img" |grep "^ro.build.version.release=" || true
           ldd tools/emulator64-arm
           "$ANDROID_HOME/emulator/mksdcard" 128M "$PWD/sdcard.img"
-          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu off -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 768 -partition-size 1024 >boot.log 2>&1 &
+          tools/emulator64-arm -avd desire -sdcard "$PWD/sdcard.img" -gpu off -no-audio -no-window -skin 320x480 -no-boot-anim -no-snapshot -verbose -show-kernel -memory 512 -partition-size 256 >boot.log 2>&1 &
           pid=$!
           unset LD_LIBRARY_PATH
           export ANDROID_SERIAL=emulator-5554
@@ -71,8 +71,10 @@ jobs:
           done
           adb devices
           until timeout 12 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
-            if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 480 )); then
+            if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > 165 )); then
               adb devices
+              timeout 10 adb logcat -d >early.log || true
+              grep -Ei "fatal|exception|abort|SIGSEGV|failed to" early.log |tail -30 || true
               tail -80 boot.log
               exit 1
             fi
