@@ -12,9 +12,9 @@ if [[ ${LOW_TEXT:-false} == true ]]; then
   # Simulate a legacy fixed image. Keep the app code below the Android
   # mapping floor and import stubs above it, exercising both directions.
   guard=0x1000
-  printf '.text\n.space 73728\n' > padding.s
+  printf '.text\n.space 86016\n' > padding.s
   clang -target armv6-apple-ios3.0 -c padding.s -o padding.o
-  objects+=(padding.o)
+  objects+=(padding.o -segalign 0x1000)
 fi
 common-3.0.sdk/usr/bin/ld -arch armv6 -ios_version_min 3.0 -pagezero_size "$guard" \
   -no_pie -undefined dynamic_lookup -o Beacon.app/Beacon "${objects[@]}"
