@@ -248,6 +248,8 @@ pub struct Mem {
     #[cfg(feature = "cpu-native")]
     host_gap: Option<(VAddr, VAddr)>,
     #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    translated: Option<host::TranslatedArena>,
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
     low_text: Option<(u32, u32, u32)>,
     /// Gate entries for guest-to-host calls (see [crate::cpu::native]).
     #[cfg(feature = "cpu-native")]
@@ -279,6 +281,10 @@ impl Drop for Mem {
         }
         #[cfg(feature = "cpu-native")]
         unsafe {
+            #[cfg(target_os = "android")]
+            if self.translated.is_some() {
+                return; // TranslatedArena releases its own mapping.
+            }
             let mut start = self.arena_base;
             if let Some((low, high)) = self.host_gap {
                 host::free_memory(start as *mut _, (low - start) as usize).unwrap();
@@ -325,6 +331,36 @@ impl Mem {
     }
 
     pub fn try_new() -> Result<Mem, String> {
+        Self::try_new_with_arena(
+            #[cfg(all(feature = "cpu-native", target_os = "android"))]
+            None,
+        )
+    }
+
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    pub(crate) fn try_new_translated() -> Result<Mem, String> {
+        let arena = host::TranslatedArena::new(crate::cpu::ARENA_END as usize)
+            .map_err(|e| format!("Could not allocate translated guest memory: {e}"))?;
+        Self::try_new_with_arena(Some(arena))
+    }
+
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    pub(crate) fn is_translated(&self) -> bool {
+        self.translated.is_some()
+    }
+
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    pub(crate) fn translated_cpu_bytes(&mut self) -> (VAddr, &mut [u8]) {
+        assert!(self.is_translated());
+        let start = self.null_segment_size.max(PAGE_SIZE);
+        let bytes = self.slice_mut(start, crate::cpu::ARENA_END - start).unwrap();
+        (start, bytes)
+    }
+
+    fn try_new_with_arena(
+        #[cfg(all(feature = "cpu-native", target_os = "android"))]
+        translated: Option<host::TranslatedArena>,
+    ) -> Result<Mem, String> {
         #[cfg(feature = "cpu-dynarmic")]
         let bytes = {
             let size = std::mem::size_of::<Bytes>();
@@ -340,8 +376,14 @@ impl Mem {
             ptr as *mut Bytes
         };
 
-        #[cfg(feature = "cpu-native")]
+        #[cfg(all(feature = "cpu-native", not(target_os = "android")))]
         let (arena_base, host_gap) = unsafe { crate::mem::host::reserve_guest_arena() }?;
+        #[cfg(all(feature = "cpu-native", target_os = "android"))]
+        let (arena_base, host_gap) = if translated.is_some() {
+            (0, None)
+        } else {
+            unsafe { crate::mem::host::reserve_guest_arena() }?
+        };
 
         let vm_allocator = VMAllocator::new(0, Self::MAIN_THREAD_STACK_LOW_END);
 
@@ -353,6 +395,8 @@ impl Mem {
             arena_base,
             #[cfg(feature = "cpu-native")]
             host_gap,
+            #[cfg(all(feature = "cpu-native", target_os = "android"))]
+            translated,
             #[cfg(all(feature = "cpu-native", target_os = "android"))]
             low_text: None,
             #[cfg(feature = "cpu-native")]
@@ -504,6 +548,14 @@ impl Mem {
         //        this, along with removing this special case.
         assert!(self.null_segment_size == 0);
         assert!(new_null_segment_size.is_multiple_of(PAGE_SIZE));
+        #[cfg(all(feature = "cpu-native", target_os = "android"))]
+        if self.translated.is_some() {
+            self.vm_allocator
+                .allocate(Some(0), new_null_segment_size)
+                .unwrap();
+            self.null_segment_size = new_null_segment_size;
+            return;
+        }
         #[cfg(feature = "cpu-dynarmic")]
         self.vm_allocator
             .allocate(Some(0), new_null_segment_size)
@@ -564,6 +616,11 @@ impl Mem {
     #[cfg(feature = "cpu-native")]
     #[inline]
     fn slice(&self, addr: VAddr, count: GuestUSize) -> Option<&[u8]> {
+        #[cfg(target_os = "android")]
+        if let Some(arena) = &self.translated {
+            let ptr = arena.ptr(addr, count)?;
+            return Some(unsafe { std::slice::from_raw_parts(ptr, count as usize) });
+        }
         // Zero bytes are always fine (memcpy(dst, NULL, 0)), as with dynarmic,
         // but the slice must still point at `addr`: callers derive pointers
         // from it (ptr_at with count 0). Only address 0 gets a dangling one.
@@ -587,6 +644,11 @@ impl Mem {
     #[cfg(feature = "cpu-native")]
     #[inline]
     fn slice_mut(&mut self, addr: VAddr, count: GuestUSize) -> Option<&mut [u8]> {
+        #[cfg(target_os = "android")]
+        if let Some(arena) = &self.translated {
+            let ptr = arena.ptr(addr, count)?;
+            return Some(unsafe { std::slice::from_raw_parts_mut(ptr, count as usize) });
+        }
         if count == 0 {
             return Some(if addr == 0 {
                 &mut []
@@ -749,6 +811,10 @@ impl Mem {
         };
         #[cfg(feature = "cpu-native")]
         let guest_addr = {
+            #[cfg(target_os = "android")]
+            if let Some(arena) = &self.translated {
+                return Ptr::from_bits(arena.offset(host_ptr).expect("pointer outside guest arena"));
+            }
             let addr = host_ptr as usize;
             assert!(!self.overlaps_host(addr as u32, 1) && addr >= self.arena_base as usize && addr < crate::cpu::ARENA_END as usize);
             addr

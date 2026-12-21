@@ -2,7 +2,15 @@
 
 Use the [ARMv7 APK from run 50666791697](https://github.com/j92580498-max/desire-c-touchhle/actions/runs/50666791697/artifacts/17382193302) for the Android 4 experiments. Extract `desire.apk` before installing. The older KitKat-only builds require API 19 and can produce a parse error on HTC Sense 4.
 
-The installer minimum is Android 2.3 (API 9). The native build uses the oldest sysroot in NDK r23c (API 16) with compatibility code for API 15. Android 2.3.7 accepted the package in a 32-bit ARM test. Gingerbread cannot start the SDL activity and lacks several native library functions. Android 2.3.0–2.3.2 have no installation test here. Use Android 4 for game tests. Real HTC Sense firmware and Adreno 200 remain unverified.
+The installer minimum is Android 2.3 (API 9). The native build uses the oldest sysroot in NDK r23c (API 16) and packages an ARMv7 compatibility library. On HTC Explorer (Android 2.3.5, API 10, Adreno 200), the picker renders and accepts touch input. Selecting Super Monkey Ball 1.0 opens the IPA and reaches Mach-O loading. Android's process and heap occupy the game's fixed addresses and prevent native execution. The APK reaches the game's Mode Select screen on the Android 4.4.2 ARM SDK image. Android 2.3.0–2.3.2, HTC Desire C hardware and Android 4.4.4 remain unverified.
+
+The ARMv7 build uses Python with `lief==0.15.1` to add explicit ELF dependencies for the old Android linker. Install it with `python -m pip install lief==0.15.1` before building. Use `-PlegacyPython=/path/to/python` if Gradle needs a specific interpreter.
+
+A failed game load releases the emulator instance so the picker can open again in the same Android process.
+
+The translated-memory prototype retries Mach-O loading in a guest arena backed at an arbitrary host address. The optional ARMv7 Unicorn 2.0 probe runs from the Mach-O entry point after initial linking. It logs the last guest instruction and stops at the first guest interrupt, emulator error, or 2,048 instructions. The probe does not run static initializers or dispatch iOS framework calls.
+
+To package the probe, place an ARM-only Unicorn 2.0 shared build at `<jni-dir>/armeabi-v7a/libunicorn.so` and add `-PunicornProbeJniDir=<jni-dir>` to the Desire C Gradle build. Use an ARMv7 library with a SysV ELF hash table for Gingerbread. A build without this property omits Unicorn. The probe loads it only after a translated memory fallback.
 
 ```
 adb shell getprop ro.build.version.sdk
@@ -12,7 +20,7 @@ adb shell cat /proc/cpuinfo
 
 ## Add games with a file manager
 
-On Android 4.0.3 through 10, open the Desire C build once. Allow storage access if prompted. Open the phone’s main shared storage and look for **touchHLE** beside **Download** and **Bluetooth**. Copy a trusted unencrypted `.ipa` file or an extracted `.app` directory directly into **touchHLE**. Close and reopen the emulator and tap the game in the picker. No ADB or extra subfolder is needed.
+On Android 2.3.5 through 10, open the Desire C build once. Allow storage access if prompted. Open the phone’s main shared storage and look for **touchHLE** beside **Download** and **Bluetooth**. Copy a trusted unencrypted `.ipa` file or an extracted `.app` directory directly into **touchHLE**. Close and reopen the emulator and tap the game in the picker. No ADB or extra subfolder is needed.
 
 The shared folder is `/sdcard/touchHLE`. It survives uninstall. Other apps may modify it on older Android, so only launch files you trust. Existing games in the app-specific folder still appear. Options and saves stay in their original locations. If permission was denied, enable storage in Android app settings and reopen. On Android 11 and later use the existing app-specific location. This build does not request all-files access.
 

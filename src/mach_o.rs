@@ -27,6 +27,10 @@ use mach_object::{
     S_MOD_INIT_FUNC_POINTERS, S_NON_LAZY_SYMBOL_POINTERS, S_SYMBOL_STUBS,
 };
 use std::collections::HashMap;
+
+#[cfg(all(feature = "cpu-native", target_os = "android"))]
+pub(crate) const NATIVE_ADDRESS_CONFLICT: &str =
+    "Android occupies the addresses required by this executable";
 use std::io::{Cursor, Seek, SeekFrom};
 
 const VM_PROT_READ: vm_prot_t = 1;
@@ -416,6 +420,11 @@ impl MachO {
                         #[cfg(all(feature = "cpu-native", target_os = "android"))]
                         if low_text {
                             let floor = into_mem.native_base() as u64;
+                            if u64::from(vmaddr) + u64::from(vmsize) <= floor {
+                                log!("Fixed __TEXT {vmaddr:#x}..{:#x} is below native guest memory at {floor:#x}",
+                                    u64::from(vmaddr) + u64::from(vmsize));
+                                return Err(NATIVE_ADDRESS_CONFLICT);
+                            }
                             let code = sections.iter().find(|s| s.sectname == "__text"
                                 && (s.addr as u64) < floor && (s.addr as u64).saturating_add(s.size as u64) >= floor)
                                 .ok_or("Low pages contain more than guest code")?;

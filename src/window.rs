@@ -1669,6 +1669,30 @@ pub fn open_url(env: &mut Environment, url: &str) -> Result<(), String> {
 pub fn show_error_messagebox(window: Option<&Window>, error_message: &str) {
     assert!(window.is_none_or(|win| win.on_main_stack));
     use sdl2::messagebox;
+    echo!("touchHLE error: {}", error_message);
+    let title = "touchHLE error";
+    let message = format!("touchHLE encountered an error: {error_message}");
+
+    // Older Android SDL dialogs can return a button ID outside the supplied
+    // list. rust-sdl2's custom dialog panics when it decodes that result.
+    #[cfg(all(target_os = "android", feature = "cpu-native"))]
+    {
+        unsafe extern "C" {
+            fn SDL_GetAndroidSDKVersion() -> std::ffi::c_int;
+        }
+        if unsafe { SDL_GetAndroidSDKVersion() } <= 15 {
+            if let Err(error) = messagebox::show_simple_message_box(
+                messagebox::MessageBoxFlag::ERROR,
+                title,
+                &message,
+                window.map(|win| &win.window),
+            ) {
+                echo!("Unable to show error dialog: {}", error);
+            }
+            return;
+        }
+    }
+
     let mbox = [
         messagebox::ButtonData {
             flags: messagebox::MessageBoxButtonFlag::NOTHING,
@@ -1682,13 +1706,11 @@ pub fn show_error_messagebox(window: Option<&Window>, error_message: &str) {
         },
     ];
 
-    echo!("touchHLE error: {}", error_message);
-
     let Ok(clicked_button) = messagebox::show_message_box(
         messagebox::MessageBoxFlag::ERROR,
         &mbox,
-        "touchHLE crashed!",
-        &format!("touchHLE crashed with the following error: {error_message}"),
+        title,
+        &message,
         window.map(|win| &win.window),
         None,
     ) else {

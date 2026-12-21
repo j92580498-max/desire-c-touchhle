@@ -203,3 +203,55 @@ pub(super) unsafe fn protect_none(base: crate::mem::VAddr, size: crate::mem::Gue
         std::io::Error::last_os_error()
     );
 }
+
+/// A guest arena backed by the Android kernel at an arbitrary host address.
+/// The guest address is the offset into this mapping.
+#[cfg(all(feature = "cpu-native", target_os = "android"))]
+pub(super) struct TranslatedArena {
+    base: std::ptr::NonNull<u8>,
+    size: usize,
+}
+
+#[cfg(all(feature = "cpu-native", target_os = "android"))]
+impl TranslatedArena {
+    pub(super) fn new(size: usize) -> std::io::Result<Self> {
+        let address = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
+                -1,
+                0,
+            )
+        };
+        if address == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        let Some(base) = std::ptr::NonNull::new(address.cast()) else {
+            unsafe { libc::munmap(address, size) };
+            return Err(std::io::Error::other("guest backing mapped at null"));
+        };
+        Ok(Self { base, size })
+    }
+
+    pub(super) fn ptr(&self, addr: u32, count: u32) -> Option<*mut u8> {
+        let offset = addr as usize;
+        if offset >= self.size || count as usize > self.size - offset {
+            return None;
+        }
+        Some(unsafe { self.base.as_ptr().add(offset) })
+    }
+
+    pub(super) fn offset(&self, ptr: *const u8) -> Option<u32> {
+        let offset = (ptr as usize).checked_sub(self.base.as_ptr() as usize)?;
+        (offset < self.size).then_some(offset as u32)
+    }
+}
+
+#[cfg(all(feature = "cpu-native", target_os = "android"))]
+impl Drop for TranslatedArena {
+    fn drop(&mut self) {
+        unsafe { free_memory(self.base.as_ptr().cast(), self.size) }.unwrap();
+    }
+}

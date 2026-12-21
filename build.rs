@@ -103,18 +103,15 @@ pub fn main() {
         let sysroot_libs_path =
             PathBuf::from(std::env::var_os("CARGO_NDK_SYSROOT_LIBS_PATH").unwrap());
         let lib_path = sysroot_libs_path.join("libc++_shared.so");
-        std::fs::copy(
-            lib_path,
-            // cargo-ndk as invoked by cargo-ndk-android-gradle actually
-            // copies from the target directory, using this hacky path
-            // concatenation approach. :(
-            package_root
-                .join("target")
-                .join(std::env::var("TARGET").unwrap())
-                .join(std::env::var("PROFILE").unwrap())
-                .join("libc++_shared.so"),
-        )
-        .unwrap();
+        // cargo-ndk-android-gradle copies libraries from Cargo's target directory.
+        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| package_root.join("target"));
+        let output_dir = target_dir
+            .join(std::env::var("TARGET").unwrap())
+            .join(std::env::var("PROFILE").unwrap());
+        std::fs::create_dir_all(&output_dir).unwrap();
+        std::fs::copy(lib_path, output_dir.join("libc++_shared.so")).unwrap();
     }
 
     if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {

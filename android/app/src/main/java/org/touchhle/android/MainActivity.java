@@ -60,10 +60,9 @@ public class MainActivity extends SDLActivity {
 
     @Override
     protected String[] getLibraries() {
-        return new String[]{
-            "c++_shared",
-            "SDL2",
-            "touchHLE"
-        };
+        if (BuildConfig.DESIRE_C) {
+            return new String[]{"touchhle_legacy_compat", "c++_shared", "SDL2", "touchHLE"};
+        }
+        return new String[]{"c++_shared", "SDL2", "touchHLE"};
     }
 }

@@ -153,6 +153,7 @@ pub struct Environment {
     // Sadly, setting ticks to 1 does not step properly, so Option is required.
     remaining_ticks: Option<u64>,
     panic_cell: Rc<Cell<Option<Environment>>>,
+    _instance: Option<EnvironmentInstance>,
 }
 
 /// What to do next when executing this thread.
@@ -316,10 +317,27 @@ fn generate_binary_load_order(graph: &[BinaryDependencyNode]) -> Result<Vec<usiz
     Ok(sorted_indices)
 }
 
-/// Enforces the one (real) Environment limit. See
-/// [Environment::with_yielder] for why this is needed.
+/// Holds the single real environment slot through construction and teardown.
+/// See [Environment::with_yielder] for why the limit is needed.
+struct EnvironmentInstance;
+
 static ENVIRONMENT_INSTANCE_EXISTS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+impl EnvironmentInstance {
+    fn acquire() -> Result<Self, String> {
+        if ENVIRONMENT_INSTANCE_EXISTS.swap(true, std::sync::atomic::Ordering::Acquire) {
+            return Err("Only one (real) Environment can exist at a time!".to_string());
+        }
+        Ok(Self)
+    }
+}
+
+impl Drop for EnvironmentInstance {
+    fn drop(&mut self) {
+        ENVIRONMENT_INSTANCE_EXISTS.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
 
 impl Environment {
     /// Loads the binary and sets up the emulator.
@@ -331,11 +349,7 @@ impl Environment {
     ) -> Result<Environment, String> {
         let startup_time = Instant::now();
 
-        // Enforces the one (real) Environment limit. See `with_yielder` for
-        // why this is needed.
-        if ENVIRONMENT_INSTANCE_EXISTS.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            return Err("Only one (real) Environment can exist at a time!".to_string());
-        }
+        let instance = EnvironmentInstance::acquire()?;
 
         // Certain apps need to launch in a non-portrait orientation, and this
         // should be handled before creating the window because handling of
@@ -467,8 +481,20 @@ impl Environment {
             &fs,
             &mut mem,
             /* slide: */ 0,
-        )
-        .map_err(|e| format!("Could not load executable: {e}"))?;
+        );
+        #[cfg(all(feature = "cpu-native", target_os = "android"))]
+        let (executable, translated_probe) = match executable {
+            Err(mach_o::NATIVE_ADDRESS_CONFLICT) => {
+                drop(mem);
+                mem = mem::Mem::try_new_translated()?;
+                let executable =
+                    mach_o::MachO::load_from_file(bundle.executable_path(), &fs, &mut mem, 0)
+                        .map_err(|e| format!("Could not load executable in translated memory: {e}"))?;
+                (Ok(executable), true)
+            }
+            other => (other, false),
+        };
+        let executable = executable.map_err(|e| format!("Could not load executable: {e}"))?;
 
         let mut dylibs = Vec::new();
         for dylib in &executable.dynamic_libraries {
@@ -540,6 +566,13 @@ impl Environment {
                     .to_string()
             })
             .unwrap();
+        #[cfg(all(feature = "cpu-native", target_os = "android"))]
+        if translated_probe {
+            log!(
+                "Loaded executable and {} bundled libraries in translated guest memory; entry point {entry_point_addr:#x}",
+                dylibs.len()
+            );
+        }
         let entry_point_addr = abi::GuestFunction::from_addr_with_thumb_bit(entry_point_addr);
 
         log_dbg!("Address of start function: {:?}", entry_point_addr);
@@ -551,6 +584,25 @@ impl Environment {
 
         let mut dyld = dyld::Dyld::new();
         dyld.do_initial_linking(&bins, &mut mem, &mut objc);
+
+        #[cfg(all(feature = "cpu-native", target_os = "android"))]
+        if translated_probe {
+            let bin_path = bundle.executable_path();
+            let apple = format!("executable_path={}", bin_path.as_str());
+            let sp = stack::build_start_stack(
+                &mut mem,
+                &[bin_path.as_str()],
+                &[],
+                &[apple.as_str()],
+            );
+            let result = cpu::translated_probe::run(
+                &mut mem,
+                entry_point_addr,
+                sp,
+                dyld.thread_exit_routine(),
+            )?;
+            return Err(result);
+        }
 
         let cpu = cpu::Cpu::new(match options.direct_memory_access {
             true => Some(&mut mem),
@@ -728,6 +780,7 @@ impl Environment {
             yielder: std::ptr::null(),
             remaining_ticks: None,
             panic_cell: Rc::new(Cell::new(None)),
+            _instance: Some(instance),
         };
 
         if env.options.dumping_options.any() {
@@ -782,12 +835,7 @@ impl Environment {
         options: options::Options,
         icon: Option<image::Image>,
     ) -> Result<Environment, String> {
-        // Enforces a one (real) Environment limit. See `with_yielder` for
-        // why this is needed.
-        if ENVIRONMENT_INSTANCE_EXISTS.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err("Only one (real) Environment can exist at a time!".to_string());
-        }
-        ENVIRONMENT_INSTANCE_EXISTS.store(true, std::sync::atomic::Ordering::Relaxed);
+        let instance = EnvironmentInstance::acquire()?;
         let bundle = bundle::Bundle::new_fake_bundle();
         let fs = fs::Fs::new_fake_fs();
 
@@ -863,6 +911,7 @@ impl Environment {
             yielder: std::ptr::null(),
             remaining_ticks: None,
             panic_cell: Rc::new(Cell::new(None)),
+            _instance: Some(instance),
         };
 
         env.set_up_initial_env_vars();
@@ -923,6 +972,7 @@ impl Environment {
             yielder: std::ptr::null(),
             remaining_ticks: None,
             panic_cell: Rc::new(Cell::new(None)),
+            _instance: None,
         }
     }
 
@@ -2009,7 +2059,6 @@ impl Drop for Environment {
                 .iter()
                 .all(|thread| thread.host_context.is_none())
         {
-            ENVIRONMENT_INSTANCE_EXISTS.store(false, std::sync::atomic::Ordering::SeqCst);
             return;
         }
         unsafe {
@@ -2029,7 +2078,6 @@ impl Drop for Environment {
             }
             *self = env;
         }
-        ENVIRONMENT_INSTANCE_EXISTS.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

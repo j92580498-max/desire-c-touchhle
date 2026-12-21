@@ -481,6 +481,12 @@ impl Gates {
 /// Write an instruction at `site` that calls into the host with SVC number
 /// `svc` and then continues at `site + 4` (see the module documentation).
 pub fn write_svc(mem: &mut Mem, site: VAddr, svc: u32) {
+    #[cfg(target_os = "android")]
+    if mem.is_translated() {
+        assert!(svc <= 0x00ff_ffff);
+        mem.write(Ptr::from_bits(site), 0xef00_0000 | svc);
+        return;
+    }
     let mut gates = std::mem::take(mem.native_gates_mut());
     let entry = match gates.sites.get(&site) {
         Some(&entry) => entry,
@@ -594,6 +600,10 @@ pub fn write_direct(mem: &mut Mem, site: VAddr, host_fn: u32, ready: u32) -> boo
 }
 
 pub fn alloc_code(mem: &mut Mem, size: GuestUSize) -> VAddr {
+    #[cfg(target_os = "android")]
+    if mem.is_translated() {
+        return mem.alloc(size).to_bits();
+    }
     let mut gates = std::mem::take(mem.native_gates_mut());
     let addr = gates.alloc_near(mem, size, None);
     *mem.native_gates_mut() = gates;

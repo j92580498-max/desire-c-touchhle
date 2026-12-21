@@ -63,12 +63,12 @@ fn stage_n72_openal_src(
     }
     let _ = std::fs::remove_dir_all(&staged_dir);
     copy_dir_no_git(upstream_src, &staged_dir).expect("failed to copy vendor/openal-soft");
-    let status = std::process::Command::new("/usr/bin/patch")
+    let status = std::process::Command::new("patch")
         .args(["-p1", "-i"])
         .arg(&patch_path)
         .current_dir(&staged_dir)
         .status()
-        .expect("failed to run /usr/bin/patch");
+        .expect("failed to run patch");
     assert!(status.success(), "n72-direct-stereo.patch failed to apply");
     std::fs::write(&stamp_path, &patch_bytes).expect("failed to write patch stamp");
     staged_dir

@@ -30,6 +30,8 @@ pub mod native;
 pub use native::*;
 #[cfg(feature = "cpu-native")]
 pub mod native_selftest;
+#[cfg(all(feature = "cpu-native", target_os = "android"))]
+pub(crate) mod translated_probe;
 
 #[cfg(feature = "cpu-dynarmic")]
 mod svc_dynarmic {

@@ -7,6 +7,7 @@
  * has a different license. Please see vendor/SDL/LICENSE.txt for details.
  */
 import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
+import com.github.willir.rust.CargoNdkBuildTask
 
 plugins {
     id("com.android.application") version("8.10.1")
@@ -38,10 +39,25 @@ fun join(prefix: String, separator: String, branding: String): String {
 }
 
 val desireC = providers.gradleProperty("desireC").isPresent
+val unicornProbeJniDir = providers.gradleProperty("unicornProbeJniDir")
+
+if (desireC && !project.hasProperty("EXCLUDE_NATIVE_LIBS")) {
+    val python = providers.gradleProperty("legacyPython").orElse("python")
+    val script = file("jni/link_legacy_compat.py")
+    tasks.withType<CargoNdkBuildTask>().configureEach {
+        inputs.file(script)
+        doLast {
+            providers.exec {
+                commandLine(python.get(), script, file("src/main/jniLibs/armeabi-v7a"))
+            }.result.get().assertNormalExitValue()
+        }
+    }
+}
 
 val sdlSources = "${rootDir.parentFile}/vendor/SDL/android-project/app/src/main/java"
 // Preserve the pinned SDL submodule and adapt only the ARMv7 source set.
 val legacySdl by tasks.registering(Sync::class) {
+    inputs.file(project.buildFile)
     from(sdlSources)
     into(layout.buildDirectory.dir("generated/legacySdl"))
     filteringCharset = "UTF-8"
@@ -51,6 +67,42 @@ val legacySdl by tasks.registering(Sync::class) {
                 "String desc = Build.VERSION.SDK_INT >= 16 ? joystickDevice.getDescriptor() : null;")
                 .replace("Vibrator vib = device.getVibrator();",
                     "if (Build.VERSION.SDK_INT < 16 || device == null) continue; Vibrator vib = device.getVibrator();")
+        }
+    }
+    filesMatching("**/SDLActivity.java") {
+        filter { line: String ->
+            line.replace("extends Activity implements View.OnSystemUiVisibilityChangeListener",
+                "extends Activity")
+                .replace("getWindow().getDecorView().setOnSystemUiVisibilityChangeListener(this);",
+                    "if (Build.VERSION.SDK_INT >= 11) SDLSystemUiVisibilityListener_API11.register(this);")
+                .replace("mClipboardHandler = new SDLClipboardHandler();",
+                    "if (Build.VERSION.SDK_INT >= 11) mClipboardHandler = new SDLClipboardHandler();")
+                .replace("mHIDDeviceManager = HIDDeviceManager.acquire(this);",
+                    "if (Build.VERSION.SDK_INT >= 12) mHIDDeviceManager = HIDDeviceManager.acquire(this);")
+                .replace("SDLActivity.getMotionListener().reclaimRelativeMouseModeIfNeeded();",
+                    "if (Build.VERSION.SDK_INT >= 12) SDLActivity.getMotionListener().reclaimRelativeMouseModeIfNeeded();")
+                .replace("return SDLActivity.getMotionListener().supportsRelativeMouse();",
+                    "return Build.VERSION.SDK_INT >= 12 && SDLActivity.getMotionListener().supportsRelativeMouse();")
+                .replace("return SDLActivity.getMotionListener().setRelativeMouseEnabled(enabled);",
+                    "return Build.VERSION.SDK_INT >= 12 && SDLActivity.getMotionListener().setRelativeMouseEnabled(enabled);")
+                .replace("|| device.isVirtual())) {",
+                    "|| (Build.VERSION.SDK_INT >= 16 && device.isVirtual()))) {")
+                .replace("if (event.isCtrlPressed()) {",
+                    "if (Build.VERSION.SDK_INT >= 11 && event.isCtrlPressed()) {")
+                .replace("SDLActivity.mSDLThread = null;",
+                    "// Keep the thread reference until the next activity initializes SDL.")
+                .replace("return mClipboardHandler.clipboardHasText();",
+                    "return mClipboardHandler != null && mClipboardHandler.clipboardHasText();")
+                .replace("return mClipboardHandler.clipboardGetText();",
+                    "return mClipboardHandler != null ? mClipboardHandler.clipboardGetText() : null;")
+                .replace("mClipboardHandler.clipboardSetText(string);",
+                    "if (mClipboardHandler != null) mClipboardHandler.clipboardSetText(string);")
+        }
+    }
+    filesMatching("**/SDLSurface.java") {
+        filter { line: String ->
+            line.replace("setOnGenericMotionListener(SDLActivity.getMotionListener());",
+                "if (Build.VERSION.SDK_INT >= 12) setOnGenericMotionListener(SDLActivity.getMotionListener());")
         }
     }
 }
@@ -141,6 +193,9 @@ android {
         sourceSets {
             getByName("main") {
                 jniLibs.srcDir("${projectDir}/jniLibs")
+                if (desireC && unicornProbeJniDir.isPresent) {
+                    jniLibs.srcDir(rootProject.file(unicornProbeJniDir.get()))
+                }
             }
         }
         externalNativeBuild {

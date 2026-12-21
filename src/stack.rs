@@ -25,6 +25,15 @@ pub fn prep_stack_for_start(
     envp: &[&str],
     apple: &[&str],
 ) {
+    cpu.regs_mut()[Cpu::SP] = build_start_stack(mem, argv, envp, apple);
+}
+
+pub(crate) fn build_start_stack(
+    mem: &mut Mem,
+    argv: &[&str],
+    envp: &[&str],
+    apple: &[&str],
+) -> u32 {
     let argc: i32 = argv.len().try_into().unwrap();
 
     // We are arbitrarily putting the main thread's stack at the top of the
@@ -116,5 +125,5 @@ pub fn prep_stack_for_start(
 
     assert!(stack_height.is_multiple_of(4)); // ensure padding worked properly
 
-    cpu.regs_mut()[Cpu::SP] = stack_ptr.to_bits();
+    stack_ptr.to_bits()
 }
