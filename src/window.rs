@@ -286,6 +286,14 @@ pub struct Window {
     n72_last_lent_swap: std::cell::Cell<Instant>,
 }
 
+#[cfg(all(target_os = "android", feature = "cpu-native"))]
+fn android_sdk_version() -> std::ffi::c_int {
+    unsafe extern "C" {
+        fn SDL_GetAndroidSDKVersion() -> std::ffi::c_int;
+    }
+    unsafe { SDL_GetAndroidSDKVersion() }
+}
+
 impl Window {
     /// Returns [true] if touchHLE is running on a device where we should always
     /// display fullscreen, but SDL2 will let us control the orientation, i.e.
@@ -300,6 +308,17 @@ impl Window {
     /// framebuffer is shown unrotated (see [Self::rotation_matrix]).
     pub fn fixed_portrait_panel() -> bool {
         cfg!(all(target_os = "linux", feature = "cpu-native"))
+    }
+
+    pub(crate) fn keeps_portrait_surface() -> bool {
+        #[cfg(all(target_os = "android", feature = "cpu-native"))]
+        {
+            // Gingerbread drivers can keep the old EGL buffer geometry
+            // across a SurfaceView rotation. iOS apps render to portrait.
+            android_sdk_version() <= 10
+        }
+        #[cfg(not(all(target_os = "android", feature = "cpu-native")))]
+        false
     }
     pub fn scale_hack(&self) -> NonZeroU32 {
         self.scale_hack
@@ -362,9 +381,14 @@ impl Window {
         echo!("Querying display and orientation");
         let mut window = if Self::rotatable_fullscreen() {
             // Without this, SDL will force fullscreen mode to be portrait.
-            set_sdl2_orientation(device_orientation);
+            let surface_orientation = if Self::keeps_portrait_surface() {
+                DeviceOrientation::Portrait
+            } else {
+                device_orientation
+            };
+            set_sdl2_orientation(surface_orientation);
             let screen_size = video_ctx.display_bounds(0).unwrap().size();
-            let (width, height) = rotate_fullscreen_size(device_orientation, screen_size);
+            let (width, height) = rotate_fullscreen_size(surface_orientation, screen_size);
             #[cfg(all(target_os = "android", feature = "cpu-native"))]
             echo!("Creating fullscreen SDL window {width}x{height}");
             let window = video_ctx
@@ -1507,7 +1531,7 @@ impl Window {
             self.window.set_size(width, height).unwrap();
         }
 
-        if Self::rotatable_fullscreen() {
+        if Self::rotatable_fullscreen() && !Self::keeps_portrait_surface() {
             set_sdl2_orientation(new_orientation);
             // Hack: from reading SDL2's source code, it seems that SDL2 will
             // only re-do the orientation when changing whether a window is
@@ -1564,7 +1588,7 @@ impl Window {
     pub fn viewport(&self) -> (u32, u32, u32, u32) {
         // On the device's own panel, the app's portrait framebuffer is shown
         // as is (see [Self::rotation_matrix]), whatever the orientation.
-        let orientation = if Self::fixed_portrait_panel() {
+        let orientation = if Self::fixed_portrait_panel() || Self::keeps_portrait_surface() {
             DeviceOrientation::Portrait
         } else {
             self.device_orientation
@@ -1605,6 +1629,7 @@ impl Window {
 
     pub(crate) fn unrotated_panel(&self) -> bool {
         Self::fixed_portrait_panel() ||
+            Self::keeps_portrait_surface() ||
             (cfg!(all(target_os = "android", feature = "cpu-native"))
              && self.device_orientation == DeviceOrientation::Portrait)
     }
@@ -1618,7 +1643,7 @@ impl Window {
         // iPhone OS apps always render a portrait framebuffer (a landscape app
         // turns its own content), and this panel is the device's own portrait
         // screen held however the app wants, so nothing is rotated.
-        if Self::fixed_portrait_panel() {
+        if Self::fixed_portrait_panel() || Self::keeps_portrait_surface() {
             return Matrix::identity();
         }
         match self.device_orientation {
@@ -1677,10 +1702,7 @@ pub fn show_error_messagebox(window: Option<&Window>, error_message: &str) {
     // list. rust-sdl2's custom dialog panics when it decodes that result.
     #[cfg(all(target_os = "android", feature = "cpu-native"))]
     {
-        unsafe extern "C" {
-            fn SDL_GetAndroidSDKVersion() -> std::ffi::c_int;
-        }
-        if unsafe { SDL_GetAndroidSDKVersion() } <= 15 {
+        if android_sdk_version() <= 15 {
             if let Err(error) = messagebox::show_simple_message_box(
                 messagebox::MessageBoxFlag::ERROR,
                 title,

@@ -68,7 +68,9 @@ fn classify_quarter_turn(t: CGAffineTransform) -> Option<FullscreenEaglRotation>
 pub fn find_fullscreen_eagl_layer_with_rotation(
     env: &mut Environment,
 ) -> Option<(id, FullscreenEaglRotation)> {
-    if env.options.force_composition {
+    // On Gingerbread's Adreno driver, direct EAGL swaps leave the launch
+    // image on screen. Copy through the UI context that owns presentation.
+    if env.options.force_composition || crate::window::Window::keeps_portrait_surface() {
         return None;
     }
 

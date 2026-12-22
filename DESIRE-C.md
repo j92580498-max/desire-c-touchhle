@@ -8,6 +8,8 @@ The ARMv7 build uses Python with `lief==0.15.1` to add explicit ELF dependencies
 
 A failed game load releases the emulator instance so the picker can open again in the same Android process.
 
+On Gingerbread, touchHLE keeps the Android surface in portrait and composites GLES frames through its UI context. On the HTC Explorer, changing the surface orientation distorted back-buffer reads, and direct EAGL presentation left the launch image on screen. With composition enabled, Super Monkey Ball 1.0 displayed the title, Mode Select and Character Select and accepted touch input.
+
 If the main executable's fixed addresses conflict with Android's native mappings, touchHLE reloads the executable and its libraries into an arena at an available host address. Unicorn runs the guest code and returns control to touchHLE for iOS framework calls. This preserves the guest virtual addresses expected by the Mach-O binary.
 
 To package the fallback, build Unicorn 2.0.1 as an ARM-only shared library with NDK r23c (`ANDROID_ABI=armeabi-v7a`, `ANDROID_PLATFORM=android-16`, `UNICORN_ARCH=arm`, `BUILD_SHARED_LIBS=ON`, `UNICORN_BUILD_TESTS=OFF`). Gingerbread needs a SysV ELF hash table. Place the library at `<jni-dir>/armeabi-v7a/libunicorn.so` and add `-PunicornProbeJniDir=<jni-dir>` to the Desire C Gradle build. touchHLE loads Unicorn from the package's native library directory when the translated CPU is needed.
