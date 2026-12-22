@@ -32,16 +32,18 @@ struct Library(*mut c_void);
 
 impl Library {
     fn open() -> Result<Self, String> {
-        // Use the sibling library in the APK's extraction directory. Older
-        // Android linkers may not search that directory from native dlopen.
-        let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
-        if unsafe { libc::dladdr(run as *const c_void, &mut info) } == 0 || info.dli_fname.is_null()
-        {
-            return Err("Could not locate the touchHLE native library".into());
+        // Gingerbread's dladdr can return only the library basename, and
+        // native dlopen needs the full path to libraries extracted from the APK.
+        let directory = unsafe { sdl2_sys::SDL_getenv(c"TOUCHHLE_NATIVE_LIBRARY_DIR".as_ptr()) };
+        if directory.is_null() {
+            return Err("Android did not supply the native library directory".into());
         }
-        let file = unsafe { CStr::from_ptr(info.dli_fname) };
-        let path =
-            Path::new(std::ffi::OsStr::from_bytes(file.to_bytes())).with_file_name("libunicorn.so");
+        let directory = unsafe { CStr::from_ptr(directory) };
+        let directory = Path::new(std::ffi::OsStr::from_bytes(directory.to_bytes()));
+        if !directory.is_absolute() {
+            return Err("Android's native library directory is not an absolute path".into());
+        }
+        let path = directory.join("libunicorn.so");
         let path = CString::new(path.as_os_str().as_bytes()).unwrap();
         let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
         if handle.is_null() {
@@ -52,7 +54,8 @@ impl Library {
                 unsafe { CStr::from_ptr(error) }.to_string_lossy()
             };
             return Err(format!(
-                "Translated CPU test could not load Unicorn: {detail}"
+                "Translated CPU test could not load Unicorn at {}: {detail}",
+                path.to_string_lossy()
             ));
         }
         Ok(Self(handle))

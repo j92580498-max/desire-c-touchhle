@@ -59,6 +59,14 @@ public class MainActivity extends SDLActivity {
     }
 
     @Override
+    protected String[] getArguments() {
+        if (BuildConfig.DESIRE_C) {
+            nativeSetenv("TOUCHHLE_NATIVE_LIBRARY_DIR", getApplicationInfo().nativeLibraryDir);
+        }
+        return super.getArguments();
+    }
+
+    @Override
     protected String[] getLibraries() {
         if (BuildConfig.DESIRE_C) {
             return new String[]{"touchhle_legacy_compat", "c++_shared", "SDL2", "touchHLE"};
