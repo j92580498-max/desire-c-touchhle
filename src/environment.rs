@@ -129,13 +129,14 @@ pub struct Environment {
     /// The window is only absent when running in headless mode.
     pub window: Option<Box<window::Window>>,
     pub openal_manager: NullableBox<OpenALManager>,
+    // The translated CPU maps this memory and must be dropped first.
+    pub cpu: NullableBox<cpu::Cpu>,
     pub mem: NullableBox<mem::Mem>,
     /// Loaded binaries. Index `0` is always the app binary, other entries are
     /// dynamic libraries.
     pub bins: Vec<mach_o::MachO>,
     pub objc: NullableBox<objc::ObjC>,
     pub dyld: NullableBox<dyld::Dyld>,
-    pub cpu: NullableBox<cpu::Cpu>,
     pub current_thread: ThreadId,
     pub threads: Vec<Thread>,
     pub libc_state: NullableBox<libc::State>,
@@ -483,10 +484,11 @@ impl Environment {
             /* slide: */ 0,
         );
         #[cfg(all(feature = "cpu-native", target_os = "android"))]
-        let (executable, translated_probe) = match executable {
+        let (executable, translated) = match executable {
             Err(mach_o::NATIVE_ADDRESS_CONFLICT) => {
                 drop(mem);
                 mem = mem::Mem::try_new_translated()?;
+                mem.zero_memory_on_free = !is_spore && !is_critter_crunch;
                 let executable =
                     mach_o::MachO::load_from_file(bundle.executable_path(), &fs, &mut mem, 0)
                         .map_err(|e| format!("Could not load executable in translated memory: {e}"))?;
@@ -567,7 +569,7 @@ impl Environment {
             })
             .unwrap();
         #[cfg(all(feature = "cpu-native", target_os = "android"))]
-        if translated_probe {
+        if translated {
             log!(
                 "Loaded executable and {} bundled libraries in translated guest memory; entry point {entry_point_addr:#x}",
                 dylibs.len()
@@ -585,29 +587,13 @@ impl Environment {
         let mut dyld = dyld::Dyld::new();
         dyld.do_initial_linking(&bins, &mut mem, &mut objc);
 
-        #[cfg(all(feature = "cpu-native", target_os = "android"))]
-        if translated_probe {
-            let bin_path = bundle.executable_path();
-            let apple = format!("executable_path={}", bin_path.as_str());
-            let sp = stack::build_start_stack(
-                &mut mem,
-                &[bin_path.as_str()],
-                &[],
-                &[apple.as_str()],
-            );
-            let result = cpu::translated_probe::run(
-                &mut mem,
-                entry_point_addr,
-                sp,
-                dyld.thread_exit_routine(),
-            )?;
-            return Err(result);
-        }
-
-        let cpu = cpu::Cpu::new(match options.direct_memory_access {
-            true => Some(&mut mem),
-            false => None,
-        });
+        #[cfg(not(all(feature = "cpu-native", target_os = "android")))]
+        let translated = false;
+        let cpu = match translated {
+            #[cfg(all(feature = "cpu-native", target_os = "android"))]
+            true => cpu::Cpu::new_translated(&mut mem)?,
+            _ => cpu::Cpu::new(options.direct_memory_access.then_some(&mut mem)),
+        };
 
         let main_thread_init_routine = Coroutine::new(move |yielder, mut env: Environment| {
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -265,6 +265,8 @@ static TEXT_END: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::ne
 pub struct Cpu {
     ctx: CpuContext,
     launch: [u32; 16],
+    #[cfg(target_os = "android")]
+    translated: Option<super::translated::TranslatedCpu>,
 }
 
 impl Cpu {
@@ -290,7 +292,18 @@ impl Cpu {
         Cpu {
             ctx: CpuContext::new(),
             launch: [0; 16],
+            #[cfg(target_os = "android")]
+            translated: None,
         }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn new_translated(mem: &mut Mem) -> Result<Self, String> {
+        Ok(Self {
+            ctx: CpuContext::new(),
+            launch: [0; 16],
+            translated: Some(super::translated::TranslatedCpu::new(mem)?),
+        })
     }
 
     pub fn regs(&self) -> &[u32; 16] {
@@ -363,14 +376,23 @@ impl Cpu {
     }
 
     pub fn invalidate_cache_range(&mut self, base: VAddr, size: GuestUSize) {
+        #[cfg(target_os = "android")]
+        if let Some(translated) = &mut self.translated {
+            translated.invalidate_cache_range(base, size);
+            return;
+        }
         flush_icache(base, size);
     }
 
     /// Run guest code until it calls the host, faults or its time slice
     /// ends (then `*ticks` is set to 0). Single-stepping (`ticks` = None,
-    /// used by touchHLE's GDB stub) is not supported: use gdb on the device.
+    /// used by touchHLE's GDB stub) is available with the translated CPU.
     #[must_use]
     pub fn run_or_step(&mut self, _mem: &mut Mem, ticks: Option<&mut u64>) -> CpuState {
+        #[cfg(target_os = "android")]
+        if let Some(translated) = &mut self.translated {
+            return translated.run_or_step(&mut self.ctx, _mem, ticks);
+        }
         let Some(ticks) = ticks else {
             panic!("the native CPU backend cannot single-step; debug with gdb on the device");
         };
