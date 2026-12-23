@@ -250,6 +250,8 @@ pub struct Mem {
     #[cfg(all(feature = "cpu-native", target_os = "android"))]
     translated: Option<host::TranslatedArena>,
     #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    translated_image_segments: Vec<(VAddr, host::TranslatedArena)>,
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
     low_text: Option<(u32, u32, u32)>,
     /// Gate entries for guest-to-host calls (see [crate::cpu::native]).
     #[cfg(feature = "cpu-native")]
@@ -350,11 +352,59 @@ impl Mem {
     }
 
     #[cfg(all(feature = "cpu-native", target_os = "android"))]
-    pub(crate) fn translated_cpu_bytes(&mut self) -> (VAddr, &mut [u8]) {
-        assert!(self.is_translated());
+    pub(crate) fn translated_cpu_regions(&mut self) -> impl Iterator<Item = (VAddr, *mut u8, usize)> + '_ {
+        let arena = self.translated.as_mut().unwrap();
         let start = self.null_segment_size.max(PAGE_SIZE);
-        let bytes = self.slice_mut(start, crate::cpu::ARENA_END - start).unwrap();
-        (start, bytes)
+        let size = crate::cpu::ARENA_END - start;
+        let base = arena.ptr(start, size).unwrap();
+        std::iter::once((start, base, size as usize)).chain(
+            self.translated_image_segments.iter_mut().map(|(addr, segment)| {
+                (*addr, segment.ptr(0, 0).unwrap(), segment.size())
+            }),
+        )
+    }
+
+    /// The guest heap and stack stay in the compact arena. Fixed images above
+    /// it can be mapped separately, without reserving the intervening addresses.
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    pub(crate) fn reserve_translated_image_segment(
+        &mut self,
+        addr: VAddr,
+        size: GuestUSize,
+    ) -> Result<(), &'static str> {
+        assert!(self.is_translated());
+        let end = addr.checked_add(size).ok_or("Mach-O segment address overflow")?;
+        if addr < Self::MAIN_THREAD_STACK_LOW_END && end <= Self::MAIN_THREAD_STACK_LOW_END {
+            self.vm_allocator.allocate(Some(addr), size)
+                .map_err(|_| "Conflicting Mach-O segment address")?;
+            return Ok(());
+        }
+
+        if addr < crate::cpu::ARENA_END || !addr.is_multiple_of(PAGE_SIZE)
+            || size == 0 || !size.is_multiple_of(PAGE_SIZE)
+        {
+            return Err("Invalid Mach-O segment address in translated memory");
+        }
+        for (base, segment) in &self.translated_image_segments {
+            if addr < *base + segment.size() as u32 && end > *base {
+                return Err("Conflicting Mach-O segment address");
+            }
+        }
+        let segment = host::TranslatedArena::new(size as usize)
+            .map_err(|_| "Could not allocate translated Mach-O segment")?;
+        self.translated_image_segments.push((addr, segment));
+        Ok(())
+    }
+
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    fn translated_ptr(&self, arena: &host::TranslatedArena, addr: VAddr, count: GuestUSize) -> Option<*mut u8> {
+        if addr < crate::cpu::ARENA_END {
+            arena.ptr(addr, count)
+        } else {
+            self.translated_image_segments.iter().find_map(|(base, segment)| {
+                segment.ptr(addr.checked_sub(*base)?, count)
+            })
+        }
     }
 
     fn try_new_with_arena(
@@ -397,6 +447,8 @@ impl Mem {
             host_gap,
             #[cfg(all(feature = "cpu-native", target_os = "android"))]
             translated,
+            #[cfg(all(feature = "cpu-native", target_os = "android"))]
+            translated_image_segments: Vec::new(),
             #[cfg(all(feature = "cpu-native", target_os = "android"))]
             low_text: None,
             #[cfg(feature = "cpu-native")]
@@ -618,7 +670,7 @@ impl Mem {
     fn slice(&self, addr: VAddr, count: GuestUSize) -> Option<&[u8]> {
         #[cfg(target_os = "android")]
         if let Some(arena) = &self.translated {
-            let ptr = arena.ptr(addr, count)?;
+            let ptr = self.translated_ptr(arena, addr, count)?;
             return Some(unsafe { std::slice::from_raw_parts(ptr, count as usize) });
         }
         // Zero bytes are always fine (memcpy(dst, NULL, 0)), as with dynarmic,
@@ -646,7 +698,7 @@ impl Mem {
     fn slice_mut(&mut self, addr: VAddr, count: GuestUSize) -> Option<&mut [u8]> {
         #[cfg(target_os = "android")]
         if let Some(arena) = &self.translated {
-            let ptr = arena.ptr(addr, count)?;
+            let ptr = self.translated_ptr(arena, addr, count)?;
             return Some(unsafe { std::slice::from_raw_parts_mut(ptr, count as usize) });
         }
         if count == 0 {
@@ -813,7 +865,12 @@ impl Mem {
         let guest_addr = {
             #[cfg(target_os = "android")]
             if let Some(arena) = &self.translated {
-                return Ptr::from_bits(arena.offset(host_ptr).expect("pointer outside guest arena"));
+                let addr = arena.offset(host_ptr).or_else(|| {
+                    self.translated_image_segments.iter().find_map(|(base, segment)| {
+                        segment.offset(host_ptr).map(|offset| base + offset)
+                    })
+                });
+                return Ptr::from_bits(addr.expect("pointer outside guest arena"));
             }
             let addr = host_ptr as usize;
             assert!(!self.overlaps_host(addr as u32, 1) && addr >= self.arena_base as usize && addr < crate::cpu::ARENA_END as usize);

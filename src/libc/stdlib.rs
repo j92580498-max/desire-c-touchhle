@@ -6,7 +6,9 @@
 //! `stdlib.h`
 
 use crate::abi::{CallFromHost, GuestFunction};
-use crate::dyld::{export_c_func, export_c_func_aliased, FunctionExports};
+use crate::dyld::{
+    export_c_func, export_c_func_aliased, ConstantExports, FunctionExports, HostConstant,
+};
 use crate::fs::{resolve_path, GuestPath};
 use crate::libc::clocale::{setlocale, LC_CTYPE};
 use crate::libc::errno::{set_errno, EINVAL};
@@ -14,6 +16,7 @@ use crate::libc::string::strlen;
 use crate::libc::wchar::wchar_t;
 use crate::mem::{ConstPtr, ConstVoidPtr, GuestUSize, MutPtr, MutVoidPtr, Ptr, SafeRead};
 use crate::{impl_GuestRet_for_large_struct, Environment};
+use std::hash::{BuildHasher, RandomState};
 use std::str::FromStr;
 use std::time::SystemTime;
 
@@ -25,7 +28,22 @@ pub struct State {
     random: u32,
     arc4random: u32,
     fcvt_buf: Option<MutPtr<u8>>,
+    stack_chk_guard: Option<ConstVoidPtr>,
 }
+
+fn stack_chk_guard(env: &mut Environment) -> ConstVoidPtr {
+    *env.libc_state.stdlib.stack_chk_guard.get_or_insert_with(|| {
+        let guard = RandomState::new().hash_one("guest stack guard") as u32;
+        env.mem.alloc_and_write(guard).cast_void().cast_const()
+    })
+}
+
+fn __stack_chk_fail(_env: &mut Environment) {
+    panic!("Guest process detected stack corruption");
+}
+
+pub const CONSTANTS: ConstantExports =
+    &[("___stack_chk_guard", HostConstant::Custom(stack_chk_guard))];
 
 // Sizes of zero are implementation-defined. macOS will happily give you back
 // an allocation for any of these, so presumably iPhone OS does too.
@@ -693,6 +711,7 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(setenv(_, _, _)),
     export_c_func!(unsetenv(_)),
     export_c_func!(exit(_)),
+    export_c_func!(__stack_chk_fail()),
     export_c_func!(bsearch(_, _, _, _, _)),
     export_c_func!(strtof(_, _)),
     export_c_func!(strtoul(_, _, _)),

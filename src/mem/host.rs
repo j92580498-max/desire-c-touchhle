@@ -243,6 +243,10 @@ impl TranslatedArena {
         Some(unsafe { self.base.as_ptr().add(offset) })
     }
 
+    pub(super) fn size(&self) -> usize {
+        self.size
+    }
+
     pub(super) fn offset(&self, ptr: *const u8) -> Option<u32> {
         let offset = (ptr as usize).checked_sub(self.base.as_ptr() as usize)?;
         (offset < self.size).then_some(offset as u32)

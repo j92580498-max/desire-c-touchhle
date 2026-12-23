@@ -51,6 +51,7 @@ pub mod alc_defines {
     pub const ALC_TRUE: ALCboolean = 1;
 
     pub const ALC_DEVICE_SPECIFIER: ALCenum = 0x1005;
+    pub const ALC_EXTENSIONS: ALCenum = 0x1006;
 
     // Context attributes
     pub const ALC_FREQUENCY: ALCint = 0x1007;

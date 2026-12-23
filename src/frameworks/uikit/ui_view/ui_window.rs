@@ -19,7 +19,8 @@ use crate::frameworks::uikit::ui_application::{
     UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait,
     UIInterfaceOrientationPortraitUpsideDown,
 };
-use crate::objc::{id, msg, msg_class, msg_super, nil, objc_classes, ClassExports};
+use crate::objc::{id, msg, msg_class, msg_super, nil, objc_classes, release, retain, ClassExports};
+use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct State {
@@ -30,6 +31,8 @@ pub struct State {
     /// The most recent window which received `makeKeyAndVisible` message.
     /// Non-retaining!
     pub key_window: Option<id>,
+    /// Retained root view controller for each window that has one.
+    root_view_controllers: HashMap<id, id>,
 }
 
 pub const CLASSES: ClassExports = objc_classes! {
@@ -78,6 +81,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (())dealloc {
+    let controller = env.framework_state.uikit.ui_view.ui_window.root_view_controllers.remove(&this);
     if let Some(key_window) = env.framework_state.uikit.ui_view.ui_window.key_window {
         if key_window == this {
             env.framework_state.uikit.ui_view.ui_window.key_window = None;
@@ -91,7 +95,40 @@ pub const CLASSES: ClassExports = objc_classes! {
         this,
         list,
     );
+    release(env, controller.unwrap_or(nil));
     msg_super![env; this dealloc]
+}
+
+- (id)rootViewController {
+    env.framework_state.uikit.ui_view.ui_window.root_view_controllers.get(&this).copied().unwrap_or(nil)
+}
+
+- (())setRootViewController:(id)controller {
+    let old: id = msg![env; this rootViewController];
+    if old == controller {
+        return;
+    }
+
+    retain(env, controller);
+    let controllers = &mut env.framework_state.uikit.ui_view.ui_window.root_view_controllers;
+    if controller == nil {
+        controllers.remove(&this);
+    } else {
+        controllers.insert(this, controller);
+    }
+
+    let subviews = env.objc.borrow::<UIViewHostObject>(this).subviews.clone();
+    for subview in subviews {
+        () = msg![env; subview removeFromSuperview];
+    }
+    release(env, old);
+
+    if controller != nil {
+        let view: id = msg![env; controller view];
+        let bounds: CGRect = msg![env; this bounds];
+        () = msg![env; view setFrame:bounds];
+        () = msg![env; this addSubview:view];
+    }
 }
 
 - (())setHidden:(bool)is_hidden {
@@ -171,8 +208,8 @@ pub const CLASSES: ClassExports = objc_classes! {
     //        happen. It must have something to do with mounting the view
     //        controller to a window, so we do it here. QA1688 (see top of file)
     //        mentions a breaking behaviour change in iOS 6 that makes
-    //        auto-rotation rely on rootViewController (a property only found in
-    //        iOS 6), so the current implementation is specific to iOS <= 5.
+    //        auto-rotation rely on rootViewController, so the current
+    //        implementation is specific to iOS <= 5.
     // FIXME: Are we supposed to notify the view somehow of the rotation?
     // FIXME: What do we do if shouldAutorotateToInterfaceOrientation:
     //        returns false? The status bar has already been rotated…

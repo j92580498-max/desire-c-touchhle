@@ -15,8 +15,8 @@ use crate::audio::openal as al;
 use crate::audio::openal::al_types::*;
 use crate::audio::openal::alc_types::*;
 use crate::audio::openal::{
-    OpenAL, OpenALContext, ALC_DEVICE_SPECIFIER, ALC_FREQUENCY, ALC_MONO_SOURCES, ALC_REFRESH,
-    ALC_STEREO_SOURCES, ALC_SYNC, AL_EXTENSIONS, AL_RENDERER, AL_VENDOR, AL_VERSION,
+    OpenAL, OpenALContext, ALC_DEVICE_SPECIFIER, ALC_EXTENSIONS, ALC_FREQUENCY, ALC_MONO_SOURCES,
+    ALC_REFRESH, ALC_STEREO_SOURCES, ALC_SYNC, AL_EXTENSIONS, AL_RENDERER, AL_VENDOR, AL_VERSION,
 };
 use crate::dyld::{export_c_func, FunctionExports, HostDylib};
 use crate::libc::string::strcmp;
@@ -38,6 +38,7 @@ pub struct State {
     devices: HashMap<MutPtr<GuestALCdevice>, *mut ALCdevice>,
     contexts: HashMap<MutPtr<GuestALCcontext>, OpenALContext>,
     strings_cache: HashMap<ALenum, ConstPtr<u8>>,
+    alc_strings: HashMap<CString, ConstPtr<u8>>,
     current_ctx: MutPtr<GuestALCcontext>,
     warned_invalid_contexts: HashSet<MutPtr<GuestALCcontext>>,
     warned_invalid_devices: HashSet<MutPtr<GuestALCdevice>>,
@@ -122,16 +123,17 @@ fn alcOpenDevice(env: &mut Environment, devicename: ConstPtr<u8>) -> MutPtr<Gues
         // And if not, we return NULL.
 
         let d_name = alcGetString(env, Ptr::null(), ALC_DEVICE_SPECIFIER);
+        if d_name.is_null() {
+            return Ptr::null();
+        }
         if strcmp(env, d_name, devicename) != 0 {
             log!(
                 "Unsupported device name {:?}, supported is {:?}. Returning NULL",
                 env.mem.cstr_at_utf8(devicename),
                 env.mem.cstr_at_utf8(d_name)
             );
-            env.mem.free(d_name.cast_mut().cast());
             return Ptr::null();
         }
-        env.mem.free(d_name.cast_mut().cast());
     }
 
     // n72 fork: the shared host device, see [crate::audio::openal::shared_device].
@@ -199,13 +201,30 @@ fn alcGetString(
     device: MutPtr<GuestALCdevice>,
     param: ALenum,
 ) -> ConstPtr<u8> {
-    assert!(device.is_null());
-
-    let res = unsafe { al::alcGetString(std::ptr::null_mut(), param) };
-    let s = unsafe { CStr::from_ptr(res) };
+    let host_device = if device.is_null() {
+        std::ptr::null_mut()
+    } else if let Some(&host_device) = State::get(env).devices.get(&device) {
+        host_device
+    } else {
+        return Ptr::null();
+    };
+    let res = unsafe { al::alcGetString(host_device, param) };
+    if res.is_null() {
+        return Ptr::null();
+    }
+    let s = if param == ALC_EXTENSIONS {
+        // Keep the advertised extensions consistent with alcIsExtensionPresent.
+        c""
+    } else {
+        unsafe { CStr::from_ptr(res) }
+    };
     log_dbg!("alcGetString({:?}) => {:?}", param, s);
-    log!("TODO: alcGetString({}) leaks memory", param);
-    env.mem.alloc_and_write_cstr(s.to_bytes()).cast_const()
+    if let Some(&ptr) = State::get(env).alc_strings.get(s) {
+        return ptr;
+    }
+    let ptr = env.mem.alloc_and_write_cstr(s.to_bytes()).cast_const();
+    State::get(env).alc_strings.insert(s.to_owned(), ptr);
+    ptr
 }
 
 const STANDARD_CONTEXT_ATTRIBUTES: [ALCint; 5] = [

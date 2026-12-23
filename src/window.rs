@@ -287,7 +287,7 @@ pub struct Window {
 }
 
 #[cfg(all(target_os = "android", feature = "cpu-native"))]
-fn android_sdk_version() -> std::ffi::c_int {
+pub(crate) fn android_sdk_version() -> std::ffi::c_int {
     unsafe extern "C" {
         fn SDL_GetAndroidSDKVersion() -> std::ffi::c_int;
     }

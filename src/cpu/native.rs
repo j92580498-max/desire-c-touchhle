@@ -66,6 +66,8 @@ pub struct CpuContext {
     pub cpsr: u32,
     pub fpscr: u32,
     pub vfp: [u64; 16],
+    #[cfg(target_os = "android")]
+    pub(crate) vfp_upper: [u64; 16],
 }
 
 impl Default for CpuContext {
@@ -75,6 +77,8 @@ impl Default for CpuContext {
             cpsr: 0,
             fpscr: 0,
             vfp: [0; 16],
+            #[cfg(target_os = "android")]
+            vfp_upper: [0; 16],
         }
     }
 }
@@ -298,11 +302,11 @@ impl Cpu {
     }
 
     #[cfg(target_os = "android")]
-    pub(crate) fn new_translated(mem: &mut Mem) -> Result<Self, String> {
+    pub(crate) fn new_translated(mem: &mut Mem, needs_armv7: bool) -> Result<Self, String> {
         Ok(Self {
             ctx: CpuContext::new(),
             launch: [0; 16],
-            translated: Some(super::translated::TranslatedCpu::new(mem)?),
+            translated: Some(super::translated::TranslatedCpu::new(mem, needs_armv7)?),
         })
     }
 

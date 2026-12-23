@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <sys/ucontext.h>
+#include <errno.h>
 #include <signal.h>
 #include <time.h>
 #include <unistd.h>
@@ -30,6 +31,16 @@ int __wrap_sigaddset(sigset_t *set, int sig) { return sigaddset(set, sig); }
 typedef void (*handler_t)(int);
 handler_t __wrap_signal(int sig, handler_t handler) { return signal(sig, handler); }
 float __wrap_strtof(const char *s, char **end) { return (float)strtod(s, end); }
+
+int __real_clock_nanosleep(clockid_t clock, int flags,
+                          const struct timespec *request, struct timespec *remainder);
+
+// Old Bionic returns -1 and sets errno. Rust std expects the POSIX error code.
+int __wrap_clock_nanosleep(clockid_t clock, int flags,
+                          const struct timespec *request, struct timespec *remainder) {
+    int result = __real_clock_nanosleep(clock, flags, request, remainder);
+    return result == -1 ? errno : result;
+}
 
 // KitKat has no dl_iterate_phdr. Supply the original 32-bit ABI prefix
 // from file-backed ELF mappings for Rust backtraces on this platform.
@@ -82,7 +93,6 @@ int __wrap_dl_iterate_phdr(visitor visit, void *arg) {
 
 // Rust std and the CPU feature probe use functions added after ICS.
 // Read the same kernel-provided auxiliary vector on older bionic.
-#include <errno.h>
 #include <malloc.h>
 #include <math.h>
 unsigned long __wrap_getauxval(unsigned long key) {

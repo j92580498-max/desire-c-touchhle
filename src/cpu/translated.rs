@@ -17,6 +17,7 @@ use std::{path::Path, ptr};
 const UC_ARCH_ARM: c_int = 1;
 const UC_MODE_ARM: c_int = 0;
 const UC_CPU_ARM_1176: c_int = 5;
+const UC_CPU_ARM_CORTEX_A8: c_int = 15;
 const UC_CTL_SET_CPU_MODEL: c_uint = 0x4400_0007;
 const UC_ARM_REG_FPEXC: c_int = 4;
 const UC_ARM_REG_CPSR: c_int = 3;
@@ -127,10 +128,11 @@ pub(super) struct TranslatedCpu {
     write: Registers,
     start: Start,
     strerror: StrError,
+    has_extended_vfp: bool,
 }
 
 impl TranslatedCpu {
-    pub(super) fn new(mem: &mut Mem) -> Result<Self, String> {
+    pub(super) fn new(mem: &mut Mem, needs_armv7: bool) -> Result<Self, String> {
         let library = Library::open()?;
         macro_rules! function {
             ($name:literal, $signature:ty) => {{
@@ -200,24 +202,24 @@ impl TranslatedCpu {
             instructions: 0,
             last_address: 0,
         }));
-        let (guest_base, bytes) = mem.translated_cpu_bytes();
         let mut engine = ptr::null_mut();
         check("open", unsafe {
             open(UC_ARCH_ARM, UC_MODE_ARM, &mut engine)
         })?;
         let unicorn = Unicorn { engine, close };
-        check("set ARM1176 model", unsafe {
-            ctl(engine, UC_CTL_SET_CPU_MODEL, UC_CPU_ARM_1176)
+        let (cpu_model, cpu_name) = if needs_armv7 {
+            (UC_CPU_ARM_CORTEX_A8, "Cortex-A8")
+        } else {
+            (UC_CPU_ARM_1176, "ARM1176")
+        };
+        check("set CPU model", unsafe {
+            ctl(engine, UC_CTL_SET_CPU_MODEL, cpu_model)
         })?;
-        check("map guest memory", unsafe {
-            map(
-                engine,
-                guest_base.into(),
-                bytes.len(),
-                UC_PROT_ALL,
-                bytes.as_mut_ptr().cast(),
-            )
-        })?;
+        for (guest_base, host_base, size) in mem.translated_cpu_regions() {
+            check("map guest memory", unsafe {
+                map(engine, guest_base.into(), size, UC_PROT_ALL, host_base.cast())
+            })?;
+        }
         check("enable VFP", unsafe {
             write_reg(engine, UC_ARM_REG_FPEXC, &(1 << 30))
         })?;
@@ -232,7 +234,7 @@ impl TranslatedCpu {
             })?;
         }
 
-        log!("Using Unicorn ARM1176 CPU for translated guest memory");
+        log!("Using Unicorn {cpu_name} CPU for translated guest memory");
         Ok(Self {
             unicorn,
             trace,
@@ -242,6 +244,7 @@ impl TranslatedCpu {
             write,
             start,
             strerror,
+            has_extended_vfp: needs_armv7,
         })
     }
 
@@ -267,38 +270,40 @@ impl TranslatedCpu {
     fn transfer_registers(&self, ctx: &mut CpuContext, read: bool) {
         // PC is restored by uc_emu_start, including its Thumb bit. A PC
         // write through uc_reg_write_batch would reset the Thumb state.
-        let mut ids = [0; 34];
+        let mut ids = [0; 50];
         ids[..2].copy_from_slice(&[UC_ARM_REG_CPSR, UC_ARM_REG_FPSCR]);
         for (i, id) in ids[2..15].iter_mut().enumerate() {
             *id = UC_ARM_REG_R0 + i as c_int;
         }
         ids[15..17].copy_from_slice(&[UC_ARM_REG_SP, UC_ARM_REG_LR]);
-        for (i, id) in ids[17..33].iter_mut().enumerate() {
+        let pc_index = if self.has_extended_vfp { 49 } else { 33 };
+        for (i, id) in ids[17..pc_index].iter_mut().enumerate() {
             *id = UC_ARM_REG_D0 + i as c_int;
         }
-        ids[33] = UC_ARM_REG_PC;
-        let mut values: [*mut c_void; 34] = [ptr::null_mut(); 34];
+        ids[pc_index] = UC_ARM_REG_PC;
+        let mut values: [*mut c_void; 50] = [ptr::null_mut(); 50];
         values[0] = ptr::from_mut(&mut ctx.cpsr).cast();
         values[1] = ptr::from_mut(&mut ctx.fpscr).cast();
         for (value, reg) in values[2..17].iter_mut().zip(ctx.regs.iter_mut()) {
             *value = ptr::from_mut(reg).cast();
         }
-        for (value, reg) in values[17..33].iter_mut().zip(ctx.vfp.iter_mut()) {
+        let vfp_regs = ctx.vfp.iter_mut().chain(ctx.vfp_upper.iter_mut());
+        for (value, reg) in values[17..pc_index].iter_mut().zip(vfp_regs) {
             *value = ptr::from_mut(reg).cast();
         }
-        values[33] = ptr::from_mut(&mut ctx.regs[Cpu::PC]).cast();
+        values[pc_index] = ptr::from_mut(&mut ctx.regs[Cpu::PC]).cast();
 
         let (transfer, count) = if read {
-            (self.read, 34)
+            (self.read, pc_index + 1)
         } else {
-            (self.write, 33)
+            (self.write, pc_index)
         };
         let result = unsafe {
             transfer(
                 self.unicorn.engine,
                 ids.as_mut_ptr(),
                 values.as_mut_ptr(),
-                count,
+                count as c_int,
             )
         };
         assert_eq!(result, 0, "could not transfer Unicorn registers");

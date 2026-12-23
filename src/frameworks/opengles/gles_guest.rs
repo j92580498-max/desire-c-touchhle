@@ -1265,6 +1265,15 @@ fn glBindFramebufferOES(env: &mut Environment, target: GLenum, framebuffer: GLui
         gles.BindFramebufferOES(target, framebuffer)
     })
 }
+fn glDiscardFramebufferEXT(
+    _env: &mut Environment,
+    _target: GLenum,
+    _num_attachments: GLsizei,
+    _attachments: ConstPtr<GLenum>,
+) {
+    // Discarding framebuffer contents is a performance hint. Preserving them
+    // also works when the host GL implementation has no discard command.
+}
 fn glBindRenderbufferOES(env: &mut Environment, target: GLenum, renderbuffer: GLuint) {
     with_ctx_and_mem(env, |gles, _mem| unsafe {
         gles.BindRenderbufferOES(target, renderbuffer)
@@ -1632,6 +1641,7 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(glIsFramebufferOES(_)),
     export_c_func!(glIsRenderbufferOES(_)),
     export_c_func!(glBindFramebufferOES(_, _)),
+    export_c_func!(glDiscardFramebufferEXT(_, _, _)),
     export_c_func!(glBindRenderbufferOES(_, _)),
     export_c_func!(glRenderbufferStorageOES(_, _, _, _)),
     export_c_func!(glFramebufferRenderbufferOES(_, _, _, _)),

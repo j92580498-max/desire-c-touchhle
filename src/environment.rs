@@ -477,89 +477,89 @@ impl Environment {
             // the game crashes with a null page access error.
             log!("Applying game-specific hack for Critter Crunch: zeroing memory on alloc instead of free.");
         }
-        let executable = mach_o::MachO::load_from_file(
-            bundle.executable_path(),
-            &fs,
-            &mut mem,
-            /* slide: */ 0,
-        );
+        let load_images = |mem: &mut mem::Mem| -> Result<_, (String, &'static str)> {
+            let executable = mach_o::MachO::load_from_file(bundle.executable_path(), &fs, mem, 0)
+                .map_err(|error| ("executable".to_string(), error))?;
+
+            let mut dylibs = Vec::new();
+            for dylib in &executable.dynamic_libraries {
+                // There are some Free Software libraries bundled with touchHLE and
+                // exposed via the guest file system (see Fs::new()).
+                let dylib_path = fs::GuestPath::new(dylib);
+                if fs.is_file(dylib_path) {
+                    // We use hardcoded slide values for libgcc and libstdc++
+                    // based on base addresses of those dylibs prior to iOS 3.1
+                    // TODO: implement some kind of ASLR instead of hardcoding
+                    assert!(dylib_path.as_str().starts_with("/usr/lib/"));
+                    let name = dylib_path.file_name().unwrap();
+                    // Only the two relocatable libraries take a slide. Their
+                    // historical 0x3... addresses are outside a 256 MiB arena.
+                    // Leave fixed-address libraries and the app executable alone.
+                    #[cfg(feature = "cpu-native")]
+                    let compact = crate::cpu::ARENA_END == 0x1000_0000;
+                    #[cfg(not(feature = "cpu-native"))]
+                    let compact = false;
+                    let dylib_slide = match name {
+                        "libstdc++.6.dylib" | "libstdc++.6.0.9.dylib" if compact => 0x0c00_0000,
+                        "libgcc_s.1.dylib" if compact => 0x0b00_0000,
+                        "libstdc++.6.dylib" | "libstdc++.6.0.9.dylib" => 0x3748a000,
+                        "libgcc_s.1.dylib" => 0x30000000,
+                        "libz.1.dylib" | "libz.1.2.3.dylib" | "libz.dylib" | "libz.1.1.3.dylib" => {
+                            // We build `libz` from sources with our OSS toolchain,
+                            // the base address is already set and sliding is not
+                            // needed.
+                            0
+                        }
+                        "libsqlite3.dylib" | "libsqlite3.0.dylib" => {
+                            // We build `libsqlite3` from sources with our OSS
+                            // toolchain, the base address is already set and
+                            // sliding is not needed.
+                            0
+                        }
+                        "libxml2.2.dylib" | "libxml2.dylib" | "libxml2.2.7.8.dylib" => {
+                            // We build `libxml2` from sources with our OSS
+                            // toolchain, the base address is already set and
+                            // sliding is not needed.
+                            0
+                        }
+                        _ => unimplemented!("Unknown binary slide for {}", name),
+                    };
+                    let dylib = mach_o::MachO::load_from_file(
+                        fs::GuestPath::new(dylib),
+                        &fs,
+                        mem,
+                        dylib_slide,
+                    )
+                    .map_err(|error| (format!("bundled dylib {dylib}"), error))?;
+                    dylibs.push(dylib);
+                // Otherwise, look for it in our host implementations.
+                } else if !crate::dyld::DYLIB_LIST
+                    .iter()
+                    .any(|d| d.path == dylib || d.aliases.contains(&dylib.as_str()))
+                {
+                    log!(
+                        "Warning: app binary depends on unimplemented or missing dylib \"{}\"",
+                        dylib
+                    );
+                }
+            }
+            Ok((executable, dylibs))
+        };
+        let images = load_images(&mut mem);
         #[cfg(all(feature = "cpu-native", target_os = "android"))]
-        let (executable, translated) = match executable {
-            Err(mach_o::NATIVE_ADDRESS_CONFLICT) => {
+        let images = match images {
+            Err((image, mach_o::NATIVE_ADDRESS_CONFLICT)) => {
+                log!("Retrying {image} in translated guest memory");
                 drop(mem);
                 mem = mem::Mem::try_new_translated()?;
                 mem.zero_memory_on_free = !is_spore && !is_critter_crunch;
-                let executable =
-                    mach_o::MachO::load_from_file(bundle.executable_path(), &fs, &mut mem, 0)
-                        .map_err(|e| format!("Could not load executable in translated memory: {e}"))?;
-                (Ok(executable), true)
+                load_images(&mut mem)
             }
-            other => (other, false),
+            other => other,
         };
-        let executable = executable.map_err(|e| format!("Could not load executable: {e}"))?;
-
-        let mut dylibs = Vec::new();
-        for dylib in &executable.dynamic_libraries {
-            // There are some Free Software libraries bundled with touchHLE and
-            // exposed via the guest file system (see Fs::new()).
-            let dylib_path = fs::GuestPath::new(dylib);
-            if fs.is_file(dylib_path) {
-                // We use hardcoded slide values for libgcc and libstdc++
-                // based on base addresses of those dylibs prior to iOS 3.1
-                // TODO: implement some kind of ASLR instead of hardcoding
-                assert!(dylib_path.as_str().starts_with("/usr/lib/"));
-                let name = dylib_path.file_name().unwrap();
-                // Only the two relocatable libraries take a slide. Their
-                // historical 0x3... addresses are outside a 256 MiB arena.
-                // Leave fixed-address libraries and the app executable alone.
-                #[cfg(feature = "cpu-native")]
-                let compact = crate::cpu::ARENA_END == 0x1000_0000;
-                #[cfg(not(feature = "cpu-native"))]
-                let compact = false;
-                let dylib_slide = match name {
-                    "libstdc++.6.dylib" | "libstdc++.6.0.9.dylib" if compact => 0x0c00_0000,
-                    "libgcc_s.1.dylib" if compact => 0x0b00_0000,
-                    "libstdc++.6.dylib" | "libstdc++.6.0.9.dylib" => 0x3748a000,
-                    "libgcc_s.1.dylib" => 0x30000000,
-                    "libz.1.dylib" | "libz.1.2.3.dylib" | "libz.dylib" | "libz.1.1.3.dylib" => {
-                        // We build `libz` from sources with our OSS toolchain,
-                        // the base address is already set and sliding is not
-                        // needed.
-                        0
-                    }
-                    "libsqlite3.dylib" | "libsqlite3.0.dylib" => {
-                        // We build `libsqlite3` from sources with our OSS
-                        // toolchain, the base address is already set and
-                        // sliding is not needed.
-                        0
-                    }
-                    "libxml2.2.dylib" | "libxml2.dylib" | "libxml2.2.7.8.dylib" => {
-                        // We build `libxml2` from sources with our OSS
-                        // toolchain, the base address is already set and
-                        // sliding is not needed.
-                        0
-                    }
-                    _ => unimplemented!("Unknown binary slide for {}", name),
-                };
-                let dylib = mach_o::MachO::load_from_file(
-                    fs::GuestPath::new(dylib),
-                    &fs,
-                    &mut mem,
-                    dylib_slide,
-                )
-                .map_err(|e| format!("Could not load bundled dylib: {e}"))?;
-                dylibs.push(dylib);
-            // Otherwise, look for it in our host implementations.
-            } else if !crate::dyld::DYLIB_LIST
-                .iter()
-                .any(|d| d.path == dylib || d.aliases.contains(&dylib.as_str()))
-            {
-                log!(
-                    "Warning: app binary depends on unimplemented or missing dylib \"{}\"",
-                    dylib
-                );
-            }
-        }
+        let (executable, dylibs) = images.map_err(|(image, error)| format!("Could not load {image}: {error}"))?;
+        #[cfg(all(feature = "cpu-native", target_os = "android"))]
+        let translated = mem.is_translated();
 
         let entry_point_addr = executable
             .entry_point_pc
@@ -591,7 +591,18 @@ impl Environment {
         let translated = false;
         let cpu = match translated {
             #[cfg(all(feature = "cpu-native", target_os = "android"))]
-            true => cpu::Cpu::new_translated(&mut mem)?,
+            true => {
+                let needs_armv7 = bins.iter().any(|bin| {
+                    matches!(
+                        bin.cpu_subtype,
+                        mach_object::CPU_SUBTYPE_ARM_V7
+                            | mach_object::CPU_SUBTYPE_ARM_V7F
+                            | mach_object::CPU_SUBTYPE_ARM_V7S
+                            | mach_object::CPU_SUBTYPE_ARM_V7K
+                    )
+                });
+                cpu::Cpu::new_translated(&mut mem, needs_armv7)?
+            }
             _ => cpu::Cpu::new(options.direct_memory_access.then_some(&mut mem)),
         };
 

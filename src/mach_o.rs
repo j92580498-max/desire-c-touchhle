@@ -22,7 +22,7 @@ use crate::abi::GuestFunction;
 use crate::fs::{Fs, GuestPath};
 use crate::mem::{GuestUSize, Mem, Ptr};
 use mach_object::{
-    cpu_subtype_t, vm_prot_t, Bind, BindSymbolType, DyLib, LoadCommand, MachCommand, OFile, Rebase,
+    cpu_subtype_t, vm_prot_t, BindSymbolType, DyLib, LoadCommand, MachCommand, OFile, Rebase,
     Symbol, SymbolIter, ThreadState, N_ARM_THUMB_DEF, S_LAZY_SYMBOL_POINTERS,
     S_MOD_INIT_FUNC_POINTERS, S_NON_LAZY_SYMBOL_POINTERS, S_SYMBOL_STUBS,
 };
@@ -30,7 +30,7 @@ use std::collections::HashMap;
 
 #[cfg(all(feature = "cpu-native", target_os = "android"))]
 pub(crate) const NATIVE_ADDRESS_CONFLICT: &str =
-    "Android occupies the addresses required by this executable";
+    "Mach-O segment requires addresses outside the native guest mapping";
 use std::io::{Cursor, Seek, SeekFrom};
 
 const VM_PROT_READ: vm_prot_t = 1;
@@ -42,6 +42,8 @@ const VM_PROT_EXECUTE: vm_prot_t = 4;
 pub struct MachO {
     /// Name (for debugging purposes and sorting)
     pub name: String,
+    #[cfg(all(feature = "cpu-native", target_os = "android"))]
+    pub(crate) cpu_subtype: cpu_subtype_t,
     /// Paths of dynamic libraries referenced by the binary.
     pub dynamic_libraries: Vec<String>,
     /// Metadata related to sections.
@@ -246,6 +248,130 @@ fn cpu_subtype_to_str(ty: cpu_subtype_t) -> &'static str {
     }
 }
 
+fn read_bind_integer(data: &mut &[u8], signed: bool) -> Result<u64, &'static str> {
+    let mut value = 0;
+    for shift in (0..64).step_by(7) {
+        let (&byte, rest) = data.split_first().ok_or("Truncated Mach-O bind integer")?;
+        *data = rest;
+        let bits = u64::from(byte & 0x7f);
+        if shift == 63 && bits > 1 && !(signed && bits == 0x7f) {
+            return Err("Mach-O bind integer is out of range");
+        }
+        value |= bits << shift;
+        if byte & 0x80 == 0 {
+            if signed && byte & 0x40 != 0 && shift < 63 {
+                value |= u64::MAX << (shift + 7);
+            }
+            return Ok(value);
+        }
+    }
+    Err("Mach-O bind integer is out of range")
+}
+
+/// Decode regular dyld binds using 64-bit arithmetic. Some 32-bit images
+/// encode backward address deltas as negative values wrapped to a 64-bit ULEB128.
+fn read_pointer_binds(
+    mut data: &[u8],
+    segment_offsets: &[u32],
+    mut bind: impl FnMut(u32, &str, u32),
+) -> Result<(), &'static str> {
+    use mach_object::*;
+
+    let pointer_size = size_of::<GuestUSize>() as u64;
+    let mut segment = None;
+    let mut offset = 0u64;
+    let mut symbol = None;
+    let mut bind_type = BIND_TYPE_POINTER;
+    let mut addend = 0;
+    while let Some((&opcode, rest)) = data.split_first() {
+        data = rest;
+        let immediate = opcode & BIND_IMMEDIATE_MASK;
+        let (count, skip) = match opcode & BIND_OPCODE_MASK {
+            BIND_OPCODE_DONE => break,
+            BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | BIND_OPCODE_SET_DYLIB_SPECIAL_IMM => continue,
+            BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB => {
+                read_bind_integer(&mut data, false)?;
+                continue;
+            }
+            BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM => {
+                let end = data
+                    .iter()
+                    .position(|&b| b == 0)
+                    .ok_or("Missing Mach-O bind symbol terminator")?;
+                symbol = Some(
+                    std::str::from_utf8(&data[..end]).map_err(|_| "Invalid Mach-O bind symbol")?,
+                );
+                data = &data[end + 1..];
+                continue;
+            }
+            BIND_OPCODE_SET_TYPE_IMM => {
+                bind_type = immediate;
+                continue;
+            }
+            BIND_OPCODE_SET_ADDEND_SLEB => {
+                addend = read_bind_integer(&mut data, true)? as u32;
+                continue;
+            }
+            BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB => {
+                segment = segment_offsets.get(usize::from(immediate)).copied();
+                offset = read_bind_integer(&mut data, false)?;
+                continue;
+            }
+            BIND_OPCODE_ADD_ADDR_ULEB => {
+                offset = offset.wrapping_add(read_bind_integer(&mut data, false)?);
+                continue;
+            }
+            BIND_OPCODE_DO_BIND => (1, 0),
+            BIND_OPCODE_DO_BIND_ADD_ADDR_ULEB => (1, read_bind_integer(&mut data, false)?),
+            BIND_OPCODE_DO_BIND_ADD_ADDR_IMM_SCALED => (1, u64::from(immediate) * pointer_size),
+            BIND_OPCODE_DO_BIND_ULEB_TIMES_SKIPPING_ULEB => (
+                read_bind_integer(&mut data, false)?,
+                read_bind_integer(&mut data, false)?,
+            ),
+            _ => return Err("Unsupported Mach-O bind opcode"),
+        };
+        if bind_type != BIND_TYPE_POINTER {
+            return Err("Unsupported Mach-O bind type");
+        }
+        let base = segment.ok_or("Invalid Mach-O bind segment")?;
+        let symbol = symbol.ok_or("Missing Mach-O bind symbol")?;
+        for _ in 0..count {
+            let addr = u32::try_from(offset)
+                .ok()
+                .and_then(|offset| base.checked_add(offset))
+                .ok_or("Mach-O bind address is out of range")?;
+            bind(addr, symbol, addend);
+            offset = offset.wrapping_add(pointer_size).wrapping_add(skip);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn pointer_binds_support_backward_deltas() {
+    let data = [
+        0x40, b'A', 0, // Set symbol A.
+        0x70, 0x50, // Start at segment 0, offset 0x50.
+        0xa0, 0xb8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01, // Bind and add -72.
+        0x40, b'B', 0, // Set symbol B.
+        0x60, 0x7c, // Set signed addend -4.
+        0x90, 0, // Bind and finish.
+    ];
+    let mut bindings = Vec::new();
+    read_pointer_binds(&data, &[0x49000], |addr, symbol, addend| {
+        bindings.push((addr, symbol.to_owned(), addend));
+    })
+    .unwrap();
+    assert_eq!(
+        bindings,
+        [
+            (0x49050, "A".to_owned(), 0),
+            (0x4900c, "B".to_owned(), 0xffff_fffc)
+        ]
+    );
+}
+
 impl MachO {
     /// Load the all the sections from a Mach-O binary (provided as `bytes`)
     /// into the guest memory (`into_mem`), and return a struct containing
@@ -420,6 +546,12 @@ impl MachO {
                         #[cfg(all(feature = "cpu-native", target_os = "android"))]
                         if low_text {
                             let floor = into_mem.native_base() as u64;
+                            // Legacy Android may expose only part of the fixed text range.
+                            // Keep all guest code at its original addresses in Unicorn.
+                            if crate::window::android_sdk_version() <= 15 {
+                                log!("Using translated guest memory for fixed low __TEXT on legacy Android");
+                                return Err(NATIVE_ADDRESS_CONFLICT);
+                            }
                             if u64::from(vmaddr) + u64::from(vmsize) <= floor {
                                 log!("Fixed __TEXT {vmaddr:#x}..{:#x} is below native guest memory at {floor:#x}",
                                     u64::from(vmaddr) + u64::from(vmsize));
@@ -439,15 +571,22 @@ impl MachO {
                         }
                         if !low_text {
                             #[cfg(feature = "cpu-native")]
-                            if (vmaddr as u64 + slide as u64) < into_mem.native_base() as u64
+                            let outside_native_mapping = (vmaddr as u64 + slide as u64)
+                                < into_mem.native_base() as u64
                                 || vmaddr as u64 + slide as u64 + vmsize as u64
                                     > Mem::MAIN_THREAD_STACK_LOW_END as u64
-                                || into_mem.overlaps_host(vmaddr + slide, vmsize)
-                            {
+                                || into_mem.overlaps_host(vmaddr + slide, vmsize);
+                            #[cfg(all(feature = "cpu-native", not(target_os = "android")))]
+                            if outside_native_mapping {
                                 return Err("Mach-O segment outside host native mapping");
                             }
                             #[cfg(all(feature = "cpu-native", target_os = "android"))]
-                            if prefix_loaded && &*segname == "__DATA" {
+                            if into_mem.is_translated() {
+                                into_mem.reserve_translated_image_segment(vmaddr + slide, vmsize)?;
+                            } else if outside_native_mapping {
+                                log!("Mach-O segment {segname} at {:#x} ({vmsize:#x} bytes) is outside native guest memory", vmaddr + slide);
+                                return Err(NATIVE_ADDRESS_CONFLICT);
+                            } else if prefix_loaded && &*segname == "__DATA" {
                                 into_mem.alias_program_data(vmaddr, vmsize)?;
                             } else {
                                 into_mem.reserve(vmaddr + slide, vmsize);
@@ -677,25 +816,16 @@ impl MachO {
                         }
                     }
 
-                    let bind_opcodes = Bind::parse(
+                    read_pointer_binds(
                         &bytes[bind_off as usize..][..bind_size as usize],
-                        size_of::<GuestUSize>(),
-                    );
-                    for symb in bind_opcodes {
-                        match symb.symbol_type {
-                            BindSymbolType::Pointer => {
-                                let addr = segment_offsets[symb.segment_index]
-                                    + symb.symbol_offset as u32
-                                    + slide;
-                                log_dbg!("Pointer bind: {:#x} -> {}", addr, symb.name);
-                                external_relocations.push((addr, symb.name));
-                            }
-                            _ => unimplemented!(
-                                "Unhandled DyldInfo bind symbol type: {:?}",
-                                symb.symbol_type
-                            ),
-                        }
-                    }
+                        &segment_offsets,
+                        |addr, symbol, addend| {
+                            let addr = addr + slide;
+                            log_dbg!("Pointer bind: {addr:#x} -> {symbol}");
+                            into_mem.write(Ptr::from_bits(addr), addend);
+                            external_relocations.push((addr, symbol.to_owned()));
+                        },
+                    )?;
                 }
                 _ => (),
             }
@@ -754,6 +884,8 @@ impl MachO {
 
         Ok(MachO {
             name,
+            #[cfg(all(feature = "cpu-native", target_os = "android"))]
+            cpu_subtype: header.cpusubtype,
             dynamic_libraries,
             sections,
             exported_symbols,
