@@ -11,7 +11,7 @@
 mod path_algorithms;
 
 use super::ns_keyed_archiver::set_value_to_encode_for_current_key;
-use super::{ns_array, ns_keyed_unarchiver};
+use super::{ns_array, ns_error, ns_keyed_unarchiver};
 use super::{
     unichar, NSComparisonResult, NSInteger, NSNotFound, NSOrderedAscending, NSOrderedDescending,
     NSOrderedSame, NSRange, NSUInteger,
@@ -1252,12 +1252,29 @@ pub const CLASSES: ClassExports = objc_classes! {
          atomically:(bool)use_aux_file
            encoding:(NSStringEncoding)encoding
               error:(MutPtr<id>)error { // NSError**
-    assert!(encoding == NSUTF8StringEncoding || encoding == NSASCIIStringEncoding);
-
     let string = to_rust_string(env, this);
-    let c_string = env.mem.alloc_and_write_cstr(string.as_bytes());
+    let bytes = match encoding {
+        NSUTF8StringEncoding | NSASCIIStringEncoding => Cow::Borrowed(string.as_bytes()),
+        NSWindowsCP1252StringEncoding => {
+            let (bytes, _, had_errors) = WINDOWS_1252.encode(&string);
+            if had_errors {
+                if !error.is_null() {
+                    let domain = get_static_str(env, ns_error::NSCocoaErrorDomain);
+                    let code = ns_error::NSFileWriteInapplicableStringEncodingError;
+                    let file_error = msg_class![env; NSError errorWithDomain:domain
+                                                                        code:code
+                                                                    userInfo:nil];
+                    env.mem.write(error, file_error);
+                }
+                return false;
+            }
+            bytes
+        }
+        _ => unimplemented!("NSString file encoding {encoding}"),
+    };
+    let c_string = env.mem.alloc_and_write_cstr(&bytes);
     // This should not include a NULL terminator!
-    let length: NSUInteger = string.len().try_into().unwrap();
+    let length: NSUInteger = bytes.len().try_into().unwrap();
     // NSData will handle releasing the string (it is autoreleased)
     let data: id = msg_class![env; NSData dataWithBytesNoCopy:(c_string.cast_void())
                                                     length:length];

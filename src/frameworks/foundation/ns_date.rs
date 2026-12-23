@@ -194,6 +194,10 @@ pub const CLASSES: ClassExports = objc_classes! {
     date
 }
 
+- (id)dateByAddingTimeInterval:(NSTimeInterval)seconds {
+    msg![env; this addTimeInterval:seconds]
+}
+
 - (NSComparisonResult)compare:(id)anotherDate { // NSDate *
     let host_object = env.objc.borrow::<NSDateHostObject>(this);
     let another_date_host_object = env.objc.borrow::<NSDateHostObject>(anotherDate);

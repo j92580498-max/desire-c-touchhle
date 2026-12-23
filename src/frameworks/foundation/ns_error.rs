@@ -20,6 +20,7 @@ const NSLocalizedDescriptionKey: &str = "NSLocalizedDescriptionKey";
 const NSLocalizedFailureReasonErrorKey: &str = "NSLocalizedFailureReasonErrorKey";
 
 pub const NSFileReadNoSuchFileError: NSInteger = 260;
+pub const NSFileWriteInapplicableStringEncodingError: NSInteger = 517;
 
 struct ErrorHostObject {
     domain: NSErrorDomain,
